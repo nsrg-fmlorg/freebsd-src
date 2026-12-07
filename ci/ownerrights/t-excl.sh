@@ -28,9 +28,13 @@ show() { stat -f '    mode %Sp owner %Su:%Sg' $1; getfacl -q $1 | sed 's/^/    /
 # excl NAME COMMAND: the file a tool makes through the mount, as the
 # server has it.
 excl() {
-	rm -f $D/$1; n=$1; shift
+	rm -f $D/$1; made=$1; shift
 	as m1 "$*"
-	if [ -e $D/$n ]; then show $D/$n; else echo "    $n is not there"; fi
+	if [ -e $D/$made ]; then
+		show $D/$made
+	else
+		echo "    $made is not there"
+	fi
 }
 for v in 1 0; do
 	for ds in s d r; do
