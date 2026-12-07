@@ -4178,6 +4178,18 @@ zfs_pathconf(vnode_t *vp, int cmd, ulong_t *valp, cred_t *cr,
 		zfs_exit(zfsvfs, FTAG);
 		return (0);
 
+	case _PC_ACL_NFS4X:
+		/* ACL_TYPE_NFS4X carries what ACL_TYPE_NFS4 does not. */
+		zp = VTOZ(vp);
+		zfsvfs = zp->z_zfsvfs;
+		if ((error = zfs_enter_verify_zp(zfsvfs, zp, FTAG)) != 0)
+			return (error);
+		*valp = zfsvfs->z_acl_type == ZFS_ACLTYPE_NFSV4 &&
+		    spa_feature_is_enabled(dmu_objset_spa(zfsvfs->z_os),
+		    SPA_FEATURE_ACL_OWNER_RIGHTS) ? 1 : 0;
+		zfs_exit(zfsvfs, FTAG);
+		return (0);
+
 	case _PC_ACL_PATH_MAX:
 		*valp = ACL_MAX_ENTRIES;
 		return (0);
@@ -6653,7 +6665,7 @@ zfs_freebsd_getacl(struct vop_getacl_args *ap)
 	int		error;
 	vsecattr_t	vsecattr;
 
-	if (ap->a_type != ACL_TYPE_NFS4)
+	if (ap->a_type != ACL_TYPE_NFS4 && ap->a_type != ACL_TYPE_NFS4X)
 		return (EINVAL);
 
 	vsecattr.vsa_mask = VSA_ACE | VSA_ACECNT;
@@ -6666,7 +6678,33 @@ zfs_freebsd_getacl(struct vop_getacl_args *ap)
 	if (vsecattr.vsa_aclentp != NULL)
 		kmem_free(vsecattr.vsa_aclentp, vsecattr.vsa_aclentsz);
 
+	/* See acl_nfs4_extwho in sys/kern/subr_acl_nfs4.c. */
+	if (error == 0 && ap->a_type == ACL_TYPE_NFS4 && !acl_nfs4_extwho)
+		acl_nfs4_strip_extwho(ap->a_aclp);
+
 	return (error);
+}
+
+/*
+ * An ACL set as ACL_TYPE_NFS4 has left an OWNER_RIGHTS@ entry the caller
+ * was not shown where it was.  The program that did it may be one that
+ * copies or backs up ACLs, and it does not see the entry either, so say
+ * it, once for each mount, as zfs_acl_chmod_setattr() does.
+ */
+static void
+zfs_freebsd_acl_kept(zfsvfs_t *zfsvfs)
+{
+	char *name;
+
+	if (atomic_cas_32(&zfsvfs->z_acl_kept_noted, 0, 1) != 0)
+		return;
+	name = kmem_alloc(ZFS_MAX_DATASET_NAME_LEN, KM_SLEEP);
+	dmu_objset_name(zfsvfs->z_os, name);
+	cmn_err(CE_NOTE, "%s: an ACL was set by a program that is not shown "
+	    "its OWNER_RIGHTS@ entry (ACL_TYPE_NFS4, or the NFSv4 acl "
+	    "attribute); the entry was kept, but such a program does not "
+	    "copy it or back it up (said once per mount)", name);
+	kmem_free(name, ZFS_MAX_DATASET_NAME_LEN);
 }
 
 #ifndef _SYS_SYSPROTO_H_
@@ -6687,7 +6725,10 @@ zfs_freebsd_setacl(struct vop_setacl_args *ap)
 	int		aclbsize;	/* size of acl list in bytes */
 	aclent_t	*aaclp;
 
-	if (ap->a_type != ACL_TYPE_NFS4)
+	struct acl	*oldaclp;
+	bool		kept;
+
+	if (ap->a_type != ACL_TYPE_NFS4 && ap->a_type != ACL_TYPE_NFS4X)
 		return (EINVAL);
 
 	if (ap->a_aclp == NULL)
@@ -6709,6 +6750,41 @@ zfs_freebsd_setacl(struct vop_setacl_args *ap)
 	if (error != 0)
 		return (error);
 
+	/*
+	 * See acl_nfs4_extwho in sys/kern/subr_acl_nfs4.c: the caller of
+	 * ACL_TYPE_NFS4 is not shown the entries of OWNER_RIGHTS@, may not
+	 * set any, and leaves those the object has where they were.  The
+	 * ACL is read as the file system itself (ATTR_NOACLCHECK): the
+	 * caller needs no READ_ACL to set one.  The vnode is locked
+	 * exclusively by vacl_set_acl() and by the NFS server, so the ACL
+	 * does not change between the reading and the setting.
+	 */
+	kept = false;
+	if (ap->a_type == ACL_TYPE_NFS4 && !acl_nfs4_extwho) {
+		if (acl_nfs4_has_extwho(ap->a_aclp))
+			return (EINVAL);
+		vsecattr.vsa_mask = VSA_ACE | VSA_ACECNT;
+		error = zfs_getsecattr(VTOZ(ap->a_vp), &vsecattr,
+		    ATTR_NOACLCHECK, ap->a_cred);
+		if (error != 0)
+			return (error);
+		oldaclp = acl_alloc(M_WAITOK);
+		error = acl_from_aces(oldaclp, vsecattr.vsa_aclentp,
+		    vsecattr.vsa_aclcnt);
+		if (vsecattr.vsa_aclentp != NULL)
+			kmem_free(vsecattr.vsa_aclentp,
+			    vsecattr.vsa_aclentsz);
+		if (error == 0) {
+			kept = acl_nfs4_has_extwho(oldaclp);
+			error = acl_nfs4_keep_extwho(oldaclp, ap->a_aclp);
+		}
+		acl_free(oldaclp);
+		if (error != 0)
+			return (error);
+		if (ap->a_aclp->acl_cnt * 2 + 6 > ACL_MAX_ENTRIES)
+			return (ENOSPC);
+	}
+
 	vsecattr.vsa_mask = VSA_ACE;
 	aclbsize = ap->a_aclp->acl_cnt * sizeof (ace_t);
 	vsecattr.vsa_aclentp = kmem_alloc(aclbsize, KM_SLEEP);
@@ -6718,6 +6794,8 @@ zfs_freebsd_setacl(struct vop_setacl_args *ap)
 	aces_from_acl(vsecattr.vsa_aclentp, &vsecattr.vsa_aclcnt, ap->a_aclp);
 	error = zfs_setsecattr(VTOZ(ap->a_vp), &vsecattr, 0, ap->a_cred);
 	kmem_free(aaclp, aclbsize);
+	if (error == 0 && kept)
+		zfs_freebsd_acl_kept(VTOZ(ap->a_vp)->z_zfsvfs);
 
 	return (error);
 }
