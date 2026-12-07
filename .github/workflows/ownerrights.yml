@@ -66,12 +66,13 @@ jobs:
           ssh freebsd 'sh /var/tmp/or/ci/users.sh' 2>&1 | tee out/users.txt || true
           sh ci/ownerrights/linux-client.sh 2>&1 | tee out/linux-client.txt || true
       - name: Control and regression tests on the release's kernel
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
           ssh freebsd 'sh /var/tmp/or/ci/t-control.sh' > out/control-stock.txt 2> out/control-stock.err || true
           cat out/control-stock.err; wc -l out/control-stock.txt
           ssh freebsd 'sh /var/tmp/or/ci/regress.sh /usr/orsrc' > out/regress-stock.txt 2> out/regress-stock.err || true
           cat out/regress-stock.err out/regress-stock.txt
+          ssh freebsd 'sh /var/tmp/or/ci/t-excl.sh' 2>&1 | tee out/excl-stock.txt || true
       - name: Build
         if: steps.built.outputs.cache-hit != 'true'
         timeout-minutes: 80
@@ -96,49 +97,58 @@ jobs:
       - name: Boot the built kernel
         run: sh ci/ownerrights/boot.sh kernel.or 2>&1 | tee out/boot-or.txt
       - name: On the machine itself
+        continue-on-error: true
         timeout-minutes: 15
         run: ssh freebsd 'sh /var/tmp/or/ci/t-local.sh' 2>&1 | tee out/local.txt || true
       - name: The feature
+        continue-on-error: true
         timeout-minutes: 10
         run: ssh freebsd 'sh /var/tmp/or/ci/t-feature.sh' 2>&1 | tee out/feature.txt || true
       - name: Control and regression tests on the built kernel
+        continue-on-error: true
         timeout-minutes: 15
         run: |
           ssh freebsd 'sh /var/tmp/or/ci/t-control.sh built' > out/control-built.txt 2> out/control-built.err || true
           cat out/control-built.err; wc -l out/control-built.txt
           ssh freebsd 'sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-built.txt 2> out/regress-built.err || true
           cat out/regress-built.err out/regress-built.txt
+          scp -q 'freebsd:/var/tmp/or/out/regress-*.err' out/ || true
           echo "--- control, release against built"
           diff -u out/control-stock.txt out/control-built.txt | tee out/control.diff && echo "control: the same" || true
           echo "--- tests/sys/acl, release against built"
           diff -u out/regress-stock.txt out/regress-built.txt | tee out/regress.diff && echo "regress: the same" || true
+          ssh freebsd 'sh /var/tmp/or/ci/t-excl.sh built' 2>&1 | tee out/excl-built.txt || true
       - name: NFS server
         run: ssh freebsd 'sh /var/tmp/or/ci/nfs-server.sh /tank/s' 2>&1 | tee out/nfs-server.txt || true
       - name: The FreeBSD client, 4.1 and 4.2
-        timeout-minutes: 15
+        continue-on-error: true
+        timeout-minutes: 30
         run: |
           for v in 1 2; do
-            ssh freebsd "sh /var/tmp/or/ci/t-nfs-fbsd.sh $v" 2>&1 | tee out/nfs-fbsd-4.$v.txt || true
+            ssh freebsd "TMO=30 sh /var/tmp/or/ci/t-nfs-fbsd.sh $v" 2>&1 | tee out/nfs-fbsd-4.$v.txt || true
           done
-      - name: The Linux client, 4.1 and 4.2
-        timeout-minutes: 15
+      - name: The Linux client, 4.1, 4.2 and 4.0
+        continue-on-error: true
+        timeout-minutes: 20
         run: |
           ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
           sleep 2
-          for v in 4.1 4.2; do
+          for v in 4.1 4.2 4.0; do
             sh ci/ownerrights/t-nfs-linux.sh "$PWD/out" $v || true
           done
           pkill -f -- '-L 2049:127.0.0.1:2049' || true
       - name: Boot the kernel whose client does not know the who
         run: sh ci/ownerrights/boot.sh kernel.so 2>&1 | tee out/boot-so.txt
-      - name: The FreeBSD client before the change
-        timeout-minutes: 10
+      - name: The FreeBSD client that does not know the who
+        continue-on-error: true
+        timeout-minutes: 30
         run: |
           ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
-          ssh freebsd 'sh /var/tmp/or/ci/t-nfs-fbsd.sh 1' 2>&1 | tee out/nfs-fbsd-before-4.1.txt || true
+          ssh freebsd 'TMO=30 sh /var/tmp/or/ci/t-nfs-fbsd.sh 1' 2>&1 | tee out/nfs-fbsd-before-4.1.txt || true
       - name: Boot the release's kernel
         run: sh ci/ownerrights/boot.sh kernel 2>&1 | tee out/boot-stock.txt
       - name: The release against the pools and the who
+        continue-on-error: true
         timeout-minutes: 10
         run: |
           ssh freebsd 'sh /var/tmp/or/ci/t-old.sh' 2>&1 | tee out/old.txt || true

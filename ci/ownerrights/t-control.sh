@@ -6,6 +6,7 @@
 [ "${1:-}" = built ] && built
 proof >&2
 P=$O/pool
+mkdir -p $P
 rm -f $P/ctl.img; truncate -s 256m $P/ctl.img
 zpool create -f -m /ctl ctl $P/ctl.img || exit 1
 zfs create -o aclinherit=passthrough -o aclmode=passthrough ctl/s

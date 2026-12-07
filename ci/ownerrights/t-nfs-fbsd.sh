@@ -40,4 +40,4 @@ setfacl -m "$ORI,$GRP" $m/nfs$V; echo "  setfacl rc=$?"
 echo "  as the server has it"; getfacl -q /tank/s/nfs$V | sed 's/^/    /'
 as m1 "sh -c 'echo a > $m/nfs$V/f; chmod 600 $m/nfs$V/f'"
 [ -e /tank/s/nfs$V/f ] && getfacl -q /tank/s/nfs$V/f | sed 's/^/    /'
-umount $m; echo "umount rc=$?"
+umount $m || umount -f $m; echo "umount rc=$?"

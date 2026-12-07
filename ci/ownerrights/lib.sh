@@ -31,11 +31,30 @@ proof() {
 nproj() { getfacl -q "$1" 2>/dev/null | grep -c 'group:proj:'; }
 nori() { getfacl -q "$1" 2>/dev/null | grep -c 'owner_rights@'; }
 
+# hung PID: a command did not come back.  Show where its processes and
+# the NFS threads sleep in the kernel, then kill the members' processes;
+# nothing else runs as them in this VM.
+hung() {
+	echo "    HUNG after ${TMO:-60}s"
+	for q in $(pgrep -U 2001,2002,2003) $(pgrep -S nfsd); do
+		procstat -kk $q 2>/dev/null | sed 1d
+	done | cut -c1-230 | head -30 | sed 's/^/    /'
+	pkill -9 -U 2001,2002,2003
+	sleep 1
+}
+
 # as USER COMMAND: run it, show rc and the first lines of output.
 as() {
-	o=$(su -m "$1" -c "$2" 2>&1 </dev/null); r=$?
+	su -m "$1" -c "$2" >$O/out/as.out 2>&1 </dev/null &
+	p=$!; n=0
+	while kill -0 $p 2>/dev/null; do
+		n=$((n + 1))
+		if [ $n -gt $((${TMO:-60} * 10)) ]; then hung $p; break; fi
+		sleep 0.1
+	done
+	wait $p; r=$?
 	echo "  rc=$r $1: $2" | cut -c1-120
-	[ -z "$o" ] || echo "$o" | head -4 | sed 's/^/    out: /' | cut -c1-150
+	head -4 $O/out/as.out | sed 's/^/    out: /' | cut -c1-150
 }
 
 # state FILE [TRUTH]: mode, who can read and write, and the ACL as the
@@ -45,15 +64,20 @@ state() {
 	if [ ! -e "$1" ]; then echo "  $1 is gone"; return; fi
 	stat -f '  mode %Sp owner %Su:%Sg' "$1"
 	for v in m1 m2 out; do
-		su -m $v -c "cat $1" >/dev/null 2>&1 && r=r || r=-
-		su -m $v -c "sh -c ': >> $1'" >/dev/null 2>&1 && w=w || w=-
+		timeout -k 2 20 su -m $v -c "cat $1" >/dev/null 2>&1 &&
+		    r=r || r=-
+		timeout -k 2 20 su -m $v -c "sh -c ': >> $1'" >/dev/null 2>&1 &&
+		    w=w || w=-
 		printf '  %s:%s%s' $v $r $w
 	done
 	echo "   named-proj=$(nproj "$t") owner_rights=$(nori "$t")"
 	echo "  content: $(tr '\n' '|' <"$1" | cut -c1-40)"
 }
 
-fresh() { rm -f "$1"; su -m m1 -c "umask 022; echo a > $1"; }
+fresh() {
+	rm -f "$1"
+	timeout -k 2 20 su -m m1 -c "umask 022; echo a > $1"
+}
 
 # The file every tool copies from, and a tar of it.
 sources() {
