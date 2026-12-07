@@ -1754,6 +1754,14 @@ nfsrv_fixattr(struct nfsrv_descript *nd, vnode_t vp,
 			NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_ACL);
 	} else
 		NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_ACL);
+	if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL) &&
+	    nfsrv_useacl != 0 && aclp != NULL && aclp->acl_cnt > 0) {
+		error = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4X,
+		    nd->nd_cred, p);
+		if (error != 0)
+			NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_XDACL);
+	} else
+		NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_XDACL);
 	if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_POSIXACCESSACL) &&
 	    nfsrv_useacl != 0 && aclp != NULL && aclp->acl_cnt > 0) {
 		error = nfsrv_setacl(vp, aclp, ACL_TYPE_ACCESS,
@@ -1772,6 +1780,7 @@ nfsrv_fixattr(struct nfsrv_descript *nd, vnode_t vp,
 		NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_POSIXDEFAULTACL);
 #else
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_ACL);
+	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_XDACL);
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_POSIXACCESSACL);
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_POSIXDEFAULTACL);
 #endif

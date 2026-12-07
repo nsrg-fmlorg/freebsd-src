@@ -292,6 +292,10 @@ nfsrvd_getattr(struct nfsrv_descript *nd, int isdgram,
 				NFSCLRBIT_ATTRBIT(&tmpbits, NFSATTRBIT_ACL);
 				accmode |= VREAD_ACL;
 			}
+			if (NFSISSET_ATTRBIT(&tmpbits, NFSATTRBIT_XDACL)) {
+				NFSCLRBIT_ATTRBIT(&tmpbits, NFSATTRBIT_XDACL);
+				accmode |= VREAD_ACL;
+			}
 			if (NFSNONZERO_ATTRBIT(&tmpbits))
 				accmode |= VREAD_ATTRIBUTES;
 			if (accmode != 0)
@@ -532,6 +536,8 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 	 * though WRITE_ACL is implicitly denied" to the owner.  WRITE_ACL
 	 * is what the mode and the ACL are set under, so those two are
 	 * set without asking the file's ACL, once, for the owner alone.
+	 * The xdacl is not set so (it would let the owner undo an
+	 * OWNER_RIGHTS@ entry the file inherited).
 	 */
 	if (nd->nd_repstat == 0 && (nd->nd_flag & ND_NFSV4) != 0 &&
 	    nva2.na_uid == nd->nd_cred->cr_uid &&
@@ -663,10 +669,17 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 		tcred = exclsetattr ? newnfs_getcred() : nd->nd_cred;
 		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4,
 		    tcred, p);
-		if (exclsetattr)
+		if (tcred != nd->nd_cred)
 		    NFSFREECRED(tcred);
 		if (!nd->nd_repstat)
 		    NFSSETBIT_ATTRBIT(&retbits, NFSATTRBIT_ACL);
+	    }
+	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
+		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_XDACL)) {
+		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4X,
+		    nd->nd_cred, p);
+		if (!nd->nd_repstat)
+		    NFSSETBIT_ATTRBIT(&retbits, NFSATTRBIT_XDACL);
 	    }
 	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
 		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_POSIXACCESSACL)) {

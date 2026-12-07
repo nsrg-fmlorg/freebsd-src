@@ -171,6 +171,13 @@ int nfs_pnfsio(task_fn_t *, void *);
 
 SYSCTL_NODE(_vfs, OID_AUTO, nfsd, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
     "NFS server");
+/*
+ * The xdacl attribute (nfsproto.h) is served from NFSv4.1 on when this is
+ * set.  It is of no RFC and its number is tentative, so it is off unless
+ * asked for; off, the number is one the server does not know.
+ */
+SYSCTL_INT(_vfs_nfsd, OID_AUTO, xdacl, CTLFLAG_RW, &nfsrv_xdacl, 0,
+    "Serve the xdacl attribute, with the ACL entries the acl leaves out");
 SYSCTL_INT(_vfs_nfsd, OID_AUTO, mirrormnt, CTLFLAG_RW,
     &nfsrv_enable_crossmntpt, 0, "Enable nfsd to cross mount points");
 SYSCTL_INT(_vfs_nfsd, OID_AUTO, commit_blks, CTLFLAG_RW, &nfs_commit_blks,
@@ -3249,6 +3256,14 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 		    (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_POSIXDEFAULTACL) ||
 		     NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_POSIXACCESSACL)))
 			nd->nd_repstat = NFSERR_INVAL;
+		/*
+		 * The xdacl and the acl are two views of one ACL; RFC 8881
+		 * 6.4.1 has a request that sets the acl with the dacl fail
+		 * with NFS4ERR_ATTRNOTSUPP, and this is the same case.
+		 */
+		if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
+		    NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL))
+			nd->nd_repstat = NFSERR_ATTRNOTSUPP;
 	}
 	moderet = 0;
 	for (; bitpos < NFSATTRBIT_MAX; bitpos++) {
@@ -3270,6 +3285,33 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 			attrsum += NFSX_HYPER;
 			break;
 		case NFSATTRBIT_ACL:
+			error = nfsrv_dissectacl(nd, aclp, true, false, &aceerr,
+			    &aclsize);
+			if (error)
+				goto nfsmout;
+			if (aceerr && !nd->nd_repstat)
+				nd->nd_repstat = aceerr;
+			/*
+			 * The acl does not carry OWNER_RIGHTS@ (see
+			 * acl_nfs4_extwho): a who that has no local
+			 * representation in it, RFC 8881 15.1.15.2.
+			 */
+			if (!nd->nd_repstat && aclp != NULL &&
+			    acl_nfs4_extwho == 0 && acl_nfs4_has_extwho(aclp))
+				nd->nd_repstat = NFSERR_BADOWNER;
+			attrsum += aclsize;
+			break;
+		case NFSATTRBIT_XDACL:
+			/* Unless served, a number this server does not know. */
+			if (nfsrv_xdacl == 0 ||
+			    (nd->nd_flag & ND_NFSV41) == 0) {
+				nd->nd_repstat = NFSERR_ATTRNOTSUPP;
+				bitpos = NFSATTRBIT_MAX;
+				break;
+			}
+			/* na41_flag, RFC 8881 6.4.3.2: none is kept. */
+			NFSM_DISSECT(tl, u_int32_t *, NFSX_UNSIGNED);
+			attrsum += NFSX_UNSIGNED;
 			error = nfsrv_dissectacl(nd, aclp, true, false, &aceerr,
 			    &aclsize);
 			if (error)
@@ -6911,8 +6953,9 @@ nfsrv_setacl(struct vnode *vp, NFSACL_T *aclp, acl_type_t atype,
 	int error;
 
 	if (nfsrv_useacl == 0 || (atype == ACL_TYPE_NFS4 &&
-	    nfs_supportsnfsv4acls(vp) == 0) || (atype != ACL_TYPE_NFS4 &&
-	    nfs_supportsposixacls(vp) == 0)) {
+	    nfs_supportsnfsv4acls(vp) == 0) || (atype == ACL_TYPE_NFS4X &&
+	    nfs_supportsxdacl(vp) == 0) || (atype != ACL_TYPE_NFS4 &&
+	    atype != ACL_TYPE_NFS4X && nfs_supportsposixacls(vp) == 0)) {
 		error = NFSERR_ATTRNOTSUPP;
 		goto out;
 	}

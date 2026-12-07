@@ -5435,6 +5435,9 @@ nfsrpc_getacl(struct vnode *vp, acl_type_t acltype, struct ucred *cred,
 	if (!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr, NFSATTRBIT_ACL) &&
 	    acltype == ACL_TYPE_NFS4)
 		return (EOPNOTSUPP);
+	if (!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr, NFSATTRBIT_XDACL) &&
+	    acltype == ACL_TYPE_NFS4X)
+		return (EOPNOTSUPP);
 	if ((!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr,
 	    NFSATTRBIT_POSIXACCESSACL) ||
 	    !NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr,
@@ -5445,6 +5448,8 @@ nfsrpc_getacl(struct vnode *vp, acl_type_t acltype, struct ucred *cred,
 	NFSZERO_ATTRBIT(&attrbits);
 	if (acltype == ACL_TYPE_NFS4)
 		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_ACL);
+	else if (acltype == ACL_TYPE_NFS4X)
+		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_XDACL);
 	else if (acltype == ACL_TYPE_ACCESS)
 		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_POSIXACCESSACL);
 	else
@@ -5480,6 +5485,9 @@ nfsrpc_setacl(struct vnode *vp, acl_type_t acltype, struct ucred *cred,
 	if (!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr, NFSATTRBIT_ACL) &&
 	    acltype == ACL_TYPE_NFS4)
 		return (EOPNOTSUPP);
+	if (!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr, NFSATTRBIT_XDACL) &&
+	    acltype == ACL_TYPE_NFS4X)
+		return (EOPNOTSUPP);
 	if ((!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr,
 	    NFSATTRBIT_POSIXACCESSACL) ||
 	    !NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr,
@@ -5487,7 +5495,8 @@ nfsrpc_setacl(struct vnode *vp, acl_type_t acltype, struct ucred *cred,
 	    (acltype == ACL_TYPE_ACCESS || acltype == ACL_TYPE_DEFAULT))
 		return (EOPNOTSUPP);
 	/* Do not send an ACL short of the entries that cannot be named. */
-	if (acltype == ACL_TYPE_NFS4 && !nfsrv_aclhaswho(aclp))
+	if ((acltype == ACL_TYPE_NFS4 || acltype == ACL_TYPE_NFS4X) &&
+	    !nfsrv_aclhaswho(aclp))
 		return (EINVAL);
 	error = nfsrpc_setattr(vp, NULL, aclp, acltype, cred, p, NULL, NULL);
 	return (error);
@@ -5512,6 +5521,8 @@ nfsrpc_setaclrpc(struct vnode *vp, struct ucred *cred, NFSPROC_T *p,
 	NFSZERO_ATTRBIT(&attrbits);
 	if (aclt == ACL_TYPE_NFS4)
 		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_ACL);
+	else if (aclt == ACL_TYPE_NFS4X)
+		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_XDACL);
 	else if (aclt == ACL_TYPE_ACCESS)
 		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_POSIXACCESSACL);
 	else

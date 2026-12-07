@@ -1029,6 +1029,17 @@ struct nfsv3_sattr {
 #define	NFSATTRBIT_ACLTRUEFORMSCOPE	90
 #define	NFSATTRBIT_POSIXDEFAULTACL	91
 #define	NFSATTRBIT_POSIXACCESSACL	92
+/*
+ * xdacl: the ALLOW and DENY entries of an ACL, those of who values that
+ * RFC 8881 6.2.1.5 does not list (OWNER_RIGHTS@) included, as an
+ * nfsacl41 (RFC 8881 6.4.3.2).  The acl attribute leaves those entries
+ * out; see acl_nfs4_extwho in sys/kern/subr_acl_nfs4.c.  It is of no RFC
+ * and the number is tentative: none is assigned to it.  It is served
+ * only from NFSv4.1 on, and only when vfs.nfsd.xdacl is set.
+ */
+#ifndef NFSATTRBIT_XDACL
+#define	NFSATTRBIT_XDACL		95
+#endif
 
 #define	NFSATTRBM_SUPPORTEDATTRS	0x00000001
 #define	NFSATTRBM_TYPE			0x00000002
@@ -1117,8 +1128,9 @@ struct nfsv3_sattr {
 #define	NFSATTRBM_ACLTRUEFORMSCOPE	0x04000000
 #define	NFSATTRBM_POSIXDEFAULTACL	0x08000000
 #define	NFSATTRBM_POSIXACCESSACL	0x10000000
+#define	NFSATTRBM_XDACL			(1U << (NFSATTRBIT_XDACL - 64))
 
-#define	NFSATTRBIT_MAX			93
+#define	NFSATTRBIT_MAX			(NFSATTRBIT_XDACL + 1)
 
 /*
  * Sets of attributes that are supported, by words in the bitmap.

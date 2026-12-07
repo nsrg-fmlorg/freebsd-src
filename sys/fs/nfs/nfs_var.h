@@ -437,6 +437,8 @@ struct nfsreferral *nfsv4root_getreferral(vnode_t, vnode_t, u_int32_t);
 int nfsvno_pathconf(vnode_t, int, long *, struct ucred *, NFSPROC_T *);
 int nfsrv_atroot(vnode_t, uint64_t *);
 int nfs_supportsnfsv4acls(vnode_t);
+int nfs_supportsxdacl(vnode_t);
+extern int nfsrv_xdacl;
 int nfs_supportsposixacls(struct vnode *);
 
 /* nfs_commonacl.c */

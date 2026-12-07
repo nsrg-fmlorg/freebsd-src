@@ -3744,8 +3744,8 @@ nfs_getacl(struct vop_getacl_args *ap)
 {
 	int error;
 
-	if (ap->a_type != ACL_TYPE_NFS4 && ap->a_type != ACL_TYPE_ACCESS &&
-	    ap->a_type != ACL_TYPE_DEFAULT)
+	if (ap->a_type != ACL_TYPE_NFS4 && ap->a_type != ACL_TYPE_NFS4X &&
+	    ap->a_type != ACL_TYPE_ACCESS && ap->a_type != ACL_TYPE_DEFAULT)
 		return (EOPNOTSUPP);
 	if (ap->a_type == ACL_TYPE_DEFAULT && ap->a_vp->v_type != VDIR)
 		return (EINVAL);
@@ -3765,8 +3765,8 @@ nfs_setacl(struct vop_setacl_args *ap)
 {
 	int error;
 
-	if (ap->a_type != ACL_TYPE_NFS4 && ap->a_type != ACL_TYPE_ACCESS &&
-	    ap->a_type != ACL_TYPE_DEFAULT)
+	if (ap->a_type != ACL_TYPE_NFS4 && ap->a_type != ACL_TYPE_NFS4X &&
+	    ap->a_type != ACL_TYPE_ACCESS && ap->a_type != ACL_TYPE_DEFAULT)
 		return (EOPNOTSUPP);
 	if (ap->a_aclp == NULL) {
 		if (ap->a_type != ACL_TYPE_DEFAULT)
@@ -4667,6 +4667,7 @@ nfs_pathconf(struct vop_pathconf_args *ap)
 	    ap->a_name == _PC_NO_TRUNC ||
 	    ap->a_name == _PC_CASE_INSENSITIVE)) ||
 	    (NFS_ISV4(vp) && (ap->a_name == _PC_ACL_NFS4 ||
+	     ap->a_name == _PC_ACL_NFS4X ||
 	     ap->a_name == _PC_HAS_NAMEDATTR ||
 	     ap->a_name == _PC_CLONE_BLKSIZE ||
 	     ap->a_name == _PC_ACL_EXTENDED))) {
@@ -4742,6 +4743,14 @@ nfs_pathconf(struct vop_pathconf_args *ap)
 		    NFSISSET_ATTRBIT(&nfsva.na_suppattr, NFSATTRBIT_ACL) &&
 		    (trueform == NFSV4_ACL_MODEL_NFS4 ||
 		     trueform == UINT32_MAX))
+			*ap->a_retval = 1;
+		else
+			*ap->a_retval = 0;
+		break;
+	case _PC_ACL_NFS4X:
+		/* ACL_TYPE_NFS4X is the xdacl, where the server has it. */
+		if (NFS_ISV4(vp) && nfsrv_useacl != 0 && attrflag != 0 &&
+		    NFSISSET_ATTRBIT(&nfsva.na_suppattr, NFSATTRBIT_XDACL))
 			*ap->a_retval = 1;
 		else
 			*ap->a_retval = 0;
