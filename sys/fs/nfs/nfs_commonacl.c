@@ -99,6 +99,13 @@ nfsrv_dissectace(struct nfsrv_descript *nd, struct acl_entry *acep,
 		acep->ae_tag = ACL_EVERYONE;
 		acep->ae_id = ACL_UNDEFINED_ID;
 		gotid = 1;
+	} else if (server && len == 13 &&
+	    !NFSBCMP(name, "OWNER_RIGHTS@", 13)) {
+		/* draft-ietf-nfsv4-acls-update-06 8.4.3 */
+		acep->ae_tag = ACL_OWNER_RIGHTS;
+		acep->ae_id = ACL_UNDEFINED_ID;
+		owner = 1;
+		gotid = 1;
 	}
 	if (gotid == 0) {
 		if (flag & NFSV4ACE_IDENTIFIERGROUP) {
@@ -566,6 +573,12 @@ nfsrv_buildacl(struct nfsrv_descript *nd, NFSACL_T *aclp, __enum_uint8(vtype) ty
 			name = "EVERYONE@";
 			namelen = 9;
 			break;
+		case ACL_OWNER_RIGHTS:
+			/* draft-ietf-nfsv4-acls-update-06 8.4.3 */
+			isowner = 1;
+			name = "OWNER_RIGHTS@";
+			namelen = 13;
+			break;
 		case ACL_USER:
 			name = namestr;
 			nfsv4_uidtostr(aclp->acl_entry[i].ae_id, &name,
@@ -678,6 +691,7 @@ nfsrv_compareacl(NFSACL_T *aclp1, NFSACL_T *aclp2)
 		case ACL_USER_OBJ:
 		case ACL_GROUP_OBJ:
 		case ACL_OTHER:
+		case ACL_OWNER_RIGHTS:
 			if (acep1->ae_perm != acep2->ae_perm)
 				return (1);
 		}
