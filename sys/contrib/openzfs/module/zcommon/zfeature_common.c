@@ -810,6 +810,23 @@ zpool_feature_init(void)
 		    ZFEATURE_TYPE_BOOLEAN, physical_rewrite_deps, sfeatures);
 	}
 
+	/*
+	 * The name is tentative.  OWNER_RIGHTS@ is from an Internet-Draft,
+	 * draft-ietf-nfsv4-acls-update-06 8.4.3, and only the FreeBSD
+	 * zfs_acl.c honours it so far.
+	 */
+	{
+		static const spa_feature_t acl_owner_rights_deps[] = {
+			SPA_FEATURE_EXTENSIBLE_DATASET,
+			SPA_FEATURE_NONE
+		};
+		zfeature_register(SPA_FEATURE_ACL_OWNER_RIGHTS,
+		    "org.openzfs:acl_owner_rights", "acl_owner_rights",
+		    "Support for the OWNER_RIGHTS@ ACE.",
+		    ZFEATURE_FLAG_PER_DATASET | ZFEATURE_FLAG_READONLY_COMPAT,
+		    ZFEATURE_TYPE_BOOLEAN, acl_owner_rights_deps, sfeatures);
+	}
+
 	zfs_mod_list_supported_free(sfeatures);
 }
 

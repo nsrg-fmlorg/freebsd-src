@@ -198,15 +198,23 @@ secpolicy_vnode_any_access(cred_t *cr, vnode_t *vp, uid_t owner)
 	return (EPERM);
 }
 
+/* secpolicy_vnode_setdac() without the owner's default right. */
+int
+secpolicy_vnode_setdac_priv(vnode_t *vp, cred_t *cr)
+{
+
+	if (secpolicy_fs_owner(vp->v_mount, cr) == 0)
+		return (0);
+	return (priv_check_cred(cr, PRIV_VFS_ADMIN));
+}
+
 int
 secpolicy_vnode_setdac(vnode_t *vp, cred_t *cr, uid_t owner)
 {
 
 	if (owner == cr->cr_uid)
 		return (0);
-	if (secpolicy_fs_owner(vp->v_mount, cr) == 0)
-		return (0);
-	return (priv_check_cred(cr, PRIV_VFS_ADMIN));
+	return (secpolicy_vnode_setdac_priv(vp, cr));
 }
 
 int

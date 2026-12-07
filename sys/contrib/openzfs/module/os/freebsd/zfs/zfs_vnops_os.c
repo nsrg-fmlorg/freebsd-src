@@ -2616,6 +2616,20 @@ zfs_setattr(znode_t *zp, vattr_t *vap, int flags, cred_t *cr, zidmap_t *mnt_ns)
 				return (err);
 			}
 			trim_mask |= AT_MODE;
+		} else if (zfs_fuid_map_id(zfsvfs, zp->z_uid, cr,
+		    ZFS_OWNER) == crgetuid(cr) && zfs_acl_owner_rights(zp)) {
+			/*
+			 * OWNER_RIGHTS@ has cancelled the owner's write_acl
+			 * (draft-ietf-nfsv4-acls-update-06 8.4.3), and the
+			 * mode is set under write_acl (8.3.9).  Without this
+			 * secpolicy_vnode_setattr() would let the owner in.
+			 */
+			err = secpolicy_vnode_setdac_priv(vp, cr);
+			if (err) {
+				zfs_exit(zfsvfs, FTAG);
+				return (err);
+			}
+			need_policy = TRUE;
 		} else {
 			need_policy = TRUE;
 		}
