@@ -99,8 +99,7 @@ nfsrv_dissectace(struct nfsrv_descript *nd, struct acl_entry *acep,
 		acep->ae_tag = ACL_EVERYONE;
 		acep->ae_id = ACL_UNDEFINED_ID;
 		gotid = 1;
-	} else if (server && len == 13 &&
-	    !NFSBCMP(name, "OWNER_RIGHTS@", 13)) {
+	} else if (len == 13 && !NFSBCMP(name, "OWNER_RIGHTS@", 13)) {
 		/* draft-ietf-nfsv4-acls-update-06 8.4.3 */
 		acep->ae_tag = ACL_OWNER_RIGHTS;
 		acep->ae_id = ACL_UNDEFINED_ID;
