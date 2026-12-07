@@ -183,8 +183,10 @@ SYSCTL_INT(_vfs_nfsd, OID_AUTO, xdacl, CTLFLAG_RW, &nfsrv_xdacl, 0,
  * object, with inheritance a SHOULD NOT.  Where the directory would hand
  * the object an OWNER_RIGHTS@ entry (draft-ietf-nfsv4-acls-update-06
  * 8.4.3), that lets whoever creates a file take away what the directory
- * means to keep from the file's owner, so by default such a create fails
- * with NFS4ERR_PERM and makes nothing, as NTFS refuses it.  This is
+ * means to keep from the file's owner, so by default a create whose
+ * creator could not set the ACL on what was made (no WRITE_ACL) fails
+ * with NFS4ERR_PERM and leaves nothing, as Windows refuses it; root and
+ * whoever an ACE gives WRITE_ACL pass (nfsrv_createaclperm()).  This is
  * deliberately not the RFC.  Set, the ACL is set as given, as the RFC
  * reads, and the Setattr after an exclusive create may set the acl as
  * well as the mode (6.4.3 item 4).
@@ -1400,7 +1402,8 @@ out:
  */
 int
 nfsvno_mkdir(struct nameidata *ndp, struct nfsvattr *nvap, uid_t saved_uid,
-    struct ucred *cred, struct thread *p, struct nfsexstuff *exp)
+    struct ucred *cred, struct thread *p, struct nfsexstuff *exp,
+    nfsattrbit_t *attrbitp)
 {
 	int error = 0;
 
@@ -1416,6 +1419,14 @@ nfsvno_mkdir(struct nameidata *ndp, struct nfsvattr *nvap, uid_t saved_uid,
 	}
 	error = VOP_MKDIR(ndp->ni_dvp, &ndp->ni_vp, &ndp->ni_cnd,
 	    &nvap->na_vattr);
+	if (error == 0) {
+		error = nfsrv_createaclperm(ndp->ni_dvp, ndp->ni_vp,
+		    &ndp->ni_cnd, attrbitp, cred, p);
+		if (error != 0) {
+			vput(ndp->ni_vp);
+			ndp->ni_vp = NULL;
+		}
+	}
 	VOP_VPUT_PAIR(ndp->ni_dvp, error == 0 ? &ndp->ni_vp : NULL, false);
 	nfsvno_relpathbuf(ndp);
 
@@ -2014,17 +2025,6 @@ nfsvno_open(struct nfsrv_descript *nd, struct nameidata *ndp,
 		if (nd->nd_repstat != 0 && oldrepstat == 0)
 			done_namei = true;
 	}
-	/*
-	 * RFC 8881 18.16.3: NFS4ERR_PERM for createattrs with an ACE the
-	 * principal may not create files with; see nfsrv_createaclinh().
-	 */
-	if (nd->nd_repstat == 0 && ndp->ni_vp == NULL &&
-	    create == NFSV4OPEN_CREATE) {
-		nd->nd_repstat = nfsrv_createaclinh(ndp->ni_dvp, attrbitp, 0,
-		    p);
-		if (nd->nd_repstat != 0)
-			done_namei = true;
-	}
 	if (!nd->nd_repstat) {
 		if (ndp->ni_vp == NULL) {
 			/*
@@ -2038,6 +2038,15 @@ nfsvno_open(struct nfsrv_descript *nd, struct nameidata *ndp,
 			nvap->na_flags = VNOVAL;
 			nd->nd_repstat = VOP_CREATE(ndp->ni_dvp,
 			    &ndp->ni_vp, &ndp->ni_cnd, &nvap->na_vattr);
+			if (nd->nd_repstat == 0) {
+				nd->nd_repstat = nfsrv_createaclperm(
+				    ndp->ni_dvp, ndp->ni_vp, &ndp->ni_cnd,
+				    attrbitp, cred, p);
+				if (nd->nd_repstat != 0) {
+					vput(ndp->ni_vp);
+					ndp->ni_vp = NULL;
+				}
+			}
 			/* For a pNFS server, create the data file on a DS. */
 			if (nd->nd_repstat == 0) {
 				/*
@@ -7015,50 +7024,36 @@ out:
 }
 
 /*
- * See nfsrv_create_acl_asgiven: NFSERR_PERM if the create gives an ACL
- * and the directory dp holds an OWNER_RIGHTS@ entry the new object would
- * inherit (RFC 8881 6.2.1.4.1: FILE_INHERIT for a file; for a directory,
- * DIRECTORY_INHERIT, or FILE_INHERIT without NO_PROPAGATE_INHERIT).  The
- * directory's ACL is read with the server's credentials.
+ * See nfsrv_create_acl_asgiven.  The object vp has just been made in dvp
+ * by the name in cnp, both locked; it holds what it inherited.  If the
+ * create gives an ACL and the creator may not set one on the object (no
+ * WRITE_ACL: with OWNER_RIGHTS@ inherited the owner holds none unless an
+ * ACE names it), remove the object again and return NFSERR_PERM, RFC 8881
+ * 18.4.3 and 18.16.3.  Root, and whoever an ACE gives WRITE_ACL, may set
+ * the ACL just after the create anyway, and pass.
  */
 int
-nfsrv_createaclinh(struct vnode *dp, nfsattrbit_t *attrbitp, int isdir,
+nfsrv_createaclperm(struct vnode *dvp, struct vnode *vp,
+    struct componentname *cnp, nfsattrbit_t *attrbitp, struct ucred *cred,
     struct thread *p)
 {
-	struct acl_entry *ep;
-	struct ucred *cred;
-	NFSACL_T *aclp;
-	int error, i, locked, ret;
+	int error;
 
 	if (nfsrv_create_acl_asgiven != 0 || nfsrv_useacl == 0 ||
 	    attrbitp == NULL ||
 	    (!NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
 	     !NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL)))
 		return (0);
-	aclp = acl_alloc(M_WAITOK);
-	cred = newnfs_getcred();
-	locked = VOP_ISLOCKED(dp);
-	if (locked == 0)
-		NFSVOPLOCK(dp, LK_SHARED | LK_RETRY);
-	error = VOP_GETACL(dp, ACL_TYPE_NFS4X, aclp, cred, p);
-	if (locked == 0)
-		NFSVOPUNLOCK(dp);
-	NFSFREECRED(cred);
-	ret = 0;
-	for (i = 0; error == 0 && i < aclp->acl_cnt; i++) {
-		ep = &aclp->acl_entry[i];
-		if (ep->ae_tag != ACL_OWNER_RIGHTS)
-			continue;
-		if (isdir ? (ep->ae_flags & ACL_ENTRY_DIRECTORY_INHERIT) != 0 ||
-		    (ep->ae_flags & (ACL_ENTRY_FILE_INHERIT |
-		    ACL_ENTRY_NO_PROPAGATE_INHERIT)) == ACL_ENTRY_FILE_INHERIT :
-		    (ep->ae_flags & ACL_ENTRY_FILE_INHERIT) != 0) {
-			ret = NFSERR_PERM;
-			break;
-		}
-	}
-	acl_free(aclp);
-	return (ret);
+	if (VOP_ACCESSX(vp, VWRITE_ACL, cred, p) == 0)
+		return (0);
+	if (vp->v_type == VDIR)
+		error = VOP_RMDIR(dvp, vp, cnp);
+	else
+		error = VOP_REMOVE(dvp, vp, cnp);
+	if (error != 0)
+		printf("nfsrv_createaclperm: cannot remove what was made: %d\n",
+		    error);
+	return (NFSERR_PERM);
 }
 
 /*

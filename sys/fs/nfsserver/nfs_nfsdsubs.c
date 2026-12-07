@@ -1753,8 +1753,8 @@ nfsrv_fixattr(struct nfsrv_descript *nd, vnode_t vp,
 	 * With vfs.nfsd.create_acl_asgiven, an ACL given at creation is set
 	 * as part of the create, RFC 8881 6.4.3 items 2 and 3, whatever the
 	 * inherited ACL leaves its creator; so with the server's
-	 * credentials.  Otherwise a create that would inherit OWNER_RIGHTS@
-	 * was refused (nfsrv_createaclinh()) and the creator's own will do.
+	 * credentials.  Otherwise a creator who may not set it was refused
+	 * (nfsrv_createaclperm()) and the creator's own will do.
 	 */
 	tcred = nfsrv_create_acl_asgiven != 0 ? newnfs_getcred() : nd->nd_cred;
 	if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
