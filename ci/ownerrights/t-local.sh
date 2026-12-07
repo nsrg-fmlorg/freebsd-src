@@ -44,7 +44,7 @@ as m1 "chmod 750 /tank/s/y"
 as m1 "sh -c 'echo z > /tank/s/y/z; chmod 600 /tank/s/y/z'"
 getfacl -q /tank/s/y/z | sed 's/^/    /'
 echo "--- added to a file whose owner@ entry still grants write_acl"
-rm -f /tank/s/e; su -m m1 -c "umask 022; echo e > /tank/s/e"
+rm -f /tank/s/e; echo e > /tank/s/e; chown m1:proj /tank/s/e
 as root "setfacl -m owner_rights@:c::allow /tank/s/e"
 getfacl -q /tank/s/e | sed 's/^/    /'
 as m1 "chmod 600 /tank/s/e"
@@ -52,7 +52,7 @@ getfacl -q /tank/s/e | sed 's/^/    /'
 as m1 "chmod 644 /tank/s/e"
 echo "--- UFS with NFSv4 ACLs refuses the tag"
 MD=$(mdconfig -at swap -s 64m)
-newfs -q /dev/$MD >/dev/null; mkdir -p /mnt/ufs
+newfs /dev/$MD >/dev/null; mkdir -p /mnt/ufs
 mount -o nfsv4acls /dev/$MD /mnt/ufs; mount | grep ' /mnt/ufs '
 mkdir /mnt/ufs/d
 as root "setfacl -m g:proj:rwx:fd:allow /mnt/ufs/d"

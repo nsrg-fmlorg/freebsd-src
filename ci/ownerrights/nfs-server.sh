@@ -16,3 +16,12 @@ fi
 sleep 2
 service nfsd onestatus; service mountd onestatus
 sockstat -4 -l | grep -w 2049
+# The ssh forward does not come from a reserved port.
+sysctl vfs.nfsd.nfs_privport=0
+# After a boot in which nfsd had clients it starts with a grace period, and
+# an OPEN waits for its end.  Wait here instead of in a measurement.
+mkdir -p /mnt/probe
+if mount -t nfs -o nfsv4,minorversion=1 127.0.0.1:"$1" /mnt/probe; then
+	date +%T; timeout 200 touch /mnt/probe/.probe; echo "probe rc=$?"; date +%T
+	rm -f /mnt/probe/.probe; umount /mnt/probe
+fi
