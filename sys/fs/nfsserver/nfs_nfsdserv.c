@@ -534,16 +534,19 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 	 * attributes, the server SHOULD let the Setattr that sets them
 	 * succeed whatever permissions the object was made with, "even
 	 * though WRITE_ACL is implicitly denied" to the owner.  WRITE_ACL
-	 * is what the mode and the ACL are set under, so those two are
-	 * set without asking the file's ACL, once, for the owner alone.
-	 * The xdacl is not set so (it would let the owner undo an
-	 * OWNER_RIGHTS@ entry the file inherited).
+	 * is what the mode and the ACL are set under, so the mode is set
+	 * without asking the file's ACL, once, for the owner alone.  The
+	 * ACL is not: an ACL the file inherited, OWNER_RIGHTS@ in it, is
+	 * what the file was made with, and the one Setattr is not to undo
+	 * it (see nfsrv_create_acl_asgiven).  With that set, the acl is set
+	 * so as well, as before; the xdacl never is.
 	 */
 	if (nd->nd_repstat == 0 && (nd->nd_flag & ND_NFSV4) != 0 &&
 	    nva2.na_uid == nd->nd_cred->cr_uid &&
 	    (NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_MODE) ||
 	     NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_MODESETMASKED) ||
-	     NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_ACL)))
+	     (nfsrv_create_acl_asgiven != 0 &&
+	      NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_ACL))))
 		exclsetattr = nfsrv_exclsetattr(nd, vp, p);
 
 	if (!nd->nd_repstat && (nd->nd_flag & ND_NFSV4)) {
@@ -666,7 +669,8 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 		 * VOP_SETACL() has no flag to say the caller has checked,
 		 * so the server's own credentials say it.
 		 */
-		tcred = exclsetattr ? newnfs_getcred() : nd->nd_cred;
+		tcred = exclsetattr && nfsrv_create_acl_asgiven != 0 ?
+		    newnfs_getcred() : nd->nd_cred;
 		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4,
 		    tcred, p);
 		if (tcred != nd->nd_cred)
@@ -1593,6 +1597,10 @@ nfsrvd_mknod(struct nfsrv_descript *nd, __unused int isdgram,
 		    dirfor.na_gid == nva.na_gid)
 			NFSVNO_UNSET(&nva, gid);
 		nd->nd_repstat = nfsrv_checkuidgid(nd, &nva);
+		/* RFC 8881 18.4.3; see nfsrv_createaclinh(). */
+		if (!nd->nd_repstat)
+			nd->nd_repstat = nfsrv_createaclinh(dp, &attrbits,
+			    vtyp == VDIR, p);
 	}
 	if (nd->nd_repstat) {
 		vrele(dp);
