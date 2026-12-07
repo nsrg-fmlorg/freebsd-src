@@ -6,6 +6,7 @@ BINDIR=		${TESTSDIR}
 
 ${PACKAGE}FILES+=	tools-crossfs.test
 ${PACKAGE}FILES+=	tools-nfs4.test
+${PACKAGE}FILES+=	tools-nfs4-owner-rights.test
 ${PACKAGE}FILES+=	tools-nfs4-psarc.test
 ${PACKAGE}FILES+=	tools-nfs4-trivial.test
 ${PACKAGE}FILES+=	tools-posix.test
@@ -19,6 +20,7 @@ TAP_TESTS_SH+=	01
 TAP_TESTS_SH+=	02
 TAP_TESTS_SH+=	03
 TAP_TESTS_SH+=	04
+TAP_TESTS_SH+=	05
 
 .for t in ${TAP_TESTS_SH}
 # Tests hard-code a ZFS pool name of "acltools" and so cannot run in parallel.
@@ -28,7 +30,7 @@ TEST_METADATA.$t+=	required_user="root" \
 
 _ACL_PROGS=		getfacl setfacl
 
-.for t in 01 03 04
+.for t in 01 03 04 05
 TEST_METADATA.$t+=	required_programs="perl zpool ${_ACL_PROGS}"
 .endfor
 
