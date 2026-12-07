@@ -3,8 +3,8 @@
 # setfacl and getfacl with the acl(3) of the tree, libzfs with zpool and
 # zfs, and two kernels with the ZFS module:
 #	/boot/kernel.or	the whole series
-#	/boot/kernel.so	the same with nfs_commonacl.c as of the nfsd commit,
-#			so the NFS client in it does not know OWNER_RIGHTS@
+#	/boot/kernel.so	the same with the files under /var/tmp/or/srvonly in
+#			place of the tree's: the NFS client before the change
 # Nothing of the release is replaced; the tools go to /var/tmp/or.
 set -eu
 S=$1
@@ -73,15 +73,18 @@ date
 (cd $K && $KM KODIR=/boot/kernel.or install >$O/out/kinstall.log 2>&1) ||
     { tail -30 $O/out/kinstall.log; exit 1; }
 
-echo "=== the kernel whose client does not know the who"
-cp $S/sys/fs/nfs/nfs_commonacl.c $O/obj/nfs_commonacl.c.full
-cp $O/srvonly/nfs_commonacl.c $S/sys/fs/nfs/nfs_commonacl.c
+echo "=== the kernel with the client as it was"
+(cd $O/srvonly && find . -type f) >$O/obj/swapped
+tar -C $S -cf $O/obj/full.tar -T $O/obj/swapped
+# -m: the files have to look newer than the objects made from the others.
+tar -C $O/srvonly -cf - . | tar -C $S -xmf -
+cat $O/obj/swapped
 (cd $K && $KM >$O/out/kernel-so.log 2>&1) ||
     { tail -30 $O/out/kernel-so.log; exit 1; }
 (cd $K && $KM KODIR=/boot/kernel.so install >>$O/out/kinstall.log 2>&1) ||
     { tail -30 $O/out/kinstall.log; exit 1; }
-cp $O/obj/nfs_commonacl.c.full $S/sys/fs/nfs/nfs_commonacl.c
-touch $S/sys/fs/nfs/nfs_commonacl.c
+tar -C $S -xf $O/obj/full.tar
+(cd $S && xargs touch) <$O/obj/swapped
 ls -l /boot/kernel.or /boot/kernel.so
 sha256 /boot/kernel/kernel /boot/kernel.or/kernel /boot/kernel.so/kernel \
     /boot/kernel/zfs.ko /boot/kernel.or/zfs.ko /boot/kernel.so/zfs.ko

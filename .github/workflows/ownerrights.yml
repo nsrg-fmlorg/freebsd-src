@@ -35,10 +35,21 @@ jobs:
         id: src
         run: |
           mkdir -p out srvonly
+          # The second kernel is the first without the change to the
+          # client: OWNER_RIGHTS@ where the series has it, otherwise the
+          # exclusive create.
           c=$(git log --format=%H -1 --grep='^nfscl: Accept OWNER_RIGHTS@')
+          f=sys/fs/nfs/nfs_commonacl.c
+          if [ -z "$c" ]; then
+            c=$(git log --format=%H -1 --grep='^nfscl: Do not set the mode again')
+            f="sys/fs/nfs/nfs_var.h sys/fs/nfsclient/nfs_clrpcops.c sys/fs/nfsclient/nfs_clvnops.c"
+          fi
           test -n "$c"
-          git show "$c^:sys/fs/nfs/nfs_commonacl.c" > srvonly/nfs_commonacl.c
-          if cmp -s srvonly/nfs_commonacl.c sys/fs/nfs/nfs_commonacl.c; then exit 1; fi
+          for i in $f; do
+            mkdir -p "srvonly/$(dirname $i)"
+            git show "$c^:$i" > "srvonly/$i"
+            if cmp -s "srvonly/$i" "$i"; then exit 1; fi
+          done
           k=$(git rev-parse HEAD:sys HEAD:bin HEAD:lib HEAD:cddl HEAD:share | sha256sum | cut -c1-24)
           echo "key=or-built-$k-$(sha256sum ci/ownerrights/build.sh | cut -c1-12)" >> "$GITHUB_OUTPUT"
           git log --format='%h %s' -8 | tee out/commits.txt
@@ -57,9 +68,9 @@ jobs:
           run: uname -a
       - name: Scripts and tests into the VM
         run: |
-          ssh freebsd 'mkdir -p /var/tmp/or/ci /var/tmp/or/out /var/tmp/or/srvonly /usr/orsrc'
+          ssh freebsd 'mkdir -p /var/tmp/or/ci /var/tmp/or/out /usr/orsrc'
           scp -q ci/ownerrights/*.sh freebsd:/var/tmp/or/ci/
-          scp -q srvonly/nfs_commonacl.c freebsd:/var/tmp/or/srvonly/
+          scp -q -r srvonly freebsd:/var/tmp/or/
           tar -cf - tests/sys/acl | ssh freebsd 'tar -xf - -C /usr/orsrc'
       - name: Members and tools
         run: |
@@ -145,6 +156,7 @@ jobs:
         run: |
           ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
           ssh freebsd 'TMO=30 sh /var/tmp/or/ci/t-nfs-fbsd.sh 1' 2>&1 | tee out/nfs-fbsd-before-4.1.txt || true
+          ssh freebsd 'sh /var/tmp/or/ci/t-excl.sh built' 2>&1 | tee out/excl-so.txt || true
       - name: Boot the release's kernel
         run: sh ci/ownerrights/boot.sh kernel 2>&1 | tee out/boot-stock.txt
       - name: The release against the pools and the who
