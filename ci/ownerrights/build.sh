@@ -1,10 +1,11 @@
 #!/bin/sh
 # build.sh SRC: in the VM, with the compiler of the release it runs.  Builds
 # setfacl and getfacl with the acl(3) of the tree, libzfs with zpool and
-# zfs, and two kernels with the ZFS module:
-#	/boot/kernel.or	the whole series
-#	/boot/kernel.so	the same with the files under /var/tmp/or/srvonly in
-#			place of the tree's: the NFS client before the change
+# zfs, and the kernel with the ZFS module:
+#	/boot/kernel.or		the tree
+#	/boot/kernel.NAME	the same with the files under
+#				/var/tmp/or/variants/NAME in place of the
+#				tree's, for each NAME there
 # Nothing of the release is replaced; the tools go to /var/tmp/or.
 set -eu
 S=$1
@@ -73,22 +74,26 @@ date
 (cd $K && $KM KODIR=/boot/kernel.or install >$O/out/kinstall.log 2>&1) ||
     { tail -30 $O/out/kinstall.log; exit 1; }
 
-echo "=== the kernel with the client as it was"
-(cd $O/srvonly && find . -type f) >$O/obj/swapped
-tar -C $S -cf $O/obj/full.tar -T $O/obj/swapped
-# -m: the files have to look newer than the objects made from the others.
-tar -C $O/srvonly -cf - . | tar -C $S -xmf -
-cat $O/obj/swapped
-(cd $K && $KM >$O/out/kernel-so.log 2>&1) ||
-    { tail -30 $O/out/kernel-so.log; exit 1; }
-(cd $K && $KM KODIR=/boot/kernel.so install >>$O/out/kinstall.log 2>&1) ||
-    { tail -30 $O/out/kinstall.log; exit 1; }
-tar -C $S -xf $O/obj/full.tar
-(cd $S && xargs touch) <$O/obj/swapped
-ls -l /boot/kernel.or /boot/kernel.so
-sha256 /boot/kernel/kernel /boot/kernel.or/kernel /boot/kernel.so/kernel \
-    /boot/kernel/zfs.ko /boot/kernel.or/zfs.ko /boot/kernel.so/zfs.ko
+for v in $(ls $O/variants); do
+	echo "=== kernel.$v"
+	(cd $O/variants/$v && find . -type f) >$O/obj/swapped
+	tar -C $S -cf $O/obj/full.tar -T $O/obj/swapped
+	# -m: the files have to look newer than the objects made from the
+	# others.
+	tar -C $O/variants/$v -cf - . | tar -C $S -xmf -
+	cat $O/obj/swapped
+	(cd $K && $KM >$O/out/kernel-$v.log 2>&1) || {
+		grep -n -E 'error:|\*\*\* ' $O/out/kernel-$v.log | head -40
+		tail -30 $O/out/kernel-$v.log; exit 1; }
+	(cd $K && $KM KODIR=/boot/kernel.$v install >>$O/out/kinstall.log 2>&1) ||
+	    { tail -30 $O/out/kinstall.log; exit 1; }
+	tar -C $S -xf $O/obj/full.tar
+	(cd $S && xargs touch) <$O/obj/swapped
+done
+ls -ld /boot/kernel.*
+sha256 /boot/kernel/kernel /boot/kernel.*/kernel /boot/kernel/zfs.ko \
+    /boot/kernel.*/zfs.ko
 df -h / | tail -1
-tar -C / --zstd -cf $O/out/built.tar.zst boot/kernel.or boot/kernel.so \
-    var/tmp/or/bin var/tmp/or/lib
+(cd / && tar --zstd -cf $O/out/built.tar.zst boot/kernel.* var/tmp/or/bin \
+    var/tmp/or/lib)
 ls -l $O/out/built.tar.zst
