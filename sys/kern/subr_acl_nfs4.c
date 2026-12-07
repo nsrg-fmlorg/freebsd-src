@@ -128,6 +128,7 @@ _acl_denies(const struct acl *aclp, int access_mask, struct ucred *cred,
 			continue;
 		switch (entry->ae_tag) {
 		case ACL_USER_OBJ:
+		case ACL_OWNER_RIGHTS:
 			if (file_uid != cred->cr_uid)
 				continue;
 			break;
@@ -1321,6 +1322,7 @@ acl_nfs4_check(const struct acl *aclp, int is_directory)
 
 		switch (entry->ae_tag) {
 		case ACL_USER_OBJ:
+		case ACL_OWNER_RIGHTS:
 		case ACL_GROUP_OBJ:
 		case ACL_EVERYONE:
 			if (entry->ae_id != ACL_UNDEFINED_ID)

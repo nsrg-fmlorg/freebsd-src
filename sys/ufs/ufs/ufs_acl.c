@@ -611,7 +611,7 @@ ufs_setacl(struct vop_setacl_args *ap)
 static int
 ufs_aclcheck_nfs4(struct vop_aclcheck_args *ap, struct mount *mp)
 {
-	int is_directory = 0;
+	int i, is_directory = 0;
 
 	if ((mp->mnt_flag & MNT_NFS4ACLS) == 0)
 		return (EINVAL);
@@ -626,6 +626,15 @@ ufs_aclcheck_nfs4(struct vop_aclcheck_args *ap, struct mount *mp)
 
 	if (ap->a_vp->v_type == VDIR)
 		is_directory = 1;
+
+	/*
+	 * vaccess_acl_nfs4() has no notion of rights held by the owner that
+	 * an entry could cancel, so the tag would be stored and not honoured.
+	 */
+	for (i = 0; i < ap->a_aclp->acl_cnt; i++) {
+		if (ap->a_aclp->acl_entry[i].ae_tag == ACL_OWNER_RIGHTS)
+			return (EINVAL);
+	}
 
 	return (acl_nfs4_check(ap->a_aclp, is_directory));
 }
