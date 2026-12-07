@@ -22,7 +22,7 @@ ls /usr/src 2>/dev/null | head -3
 echo "=== setfacl, getfacl"
 I=$O/inc
 mkdir -p $I/sys
-cp $S/sys/sys/acl.h $I/sys/acl.h
+cp $S/sys/sys/acl.h $S/sys/sys/unistd.h $I/sys/
 P=$S/lib/libc/posix1e
 for f in $P/acl_*.c $S/sys/kern/subr_acl_nfs4.c; do
 	b=$(basename $f .c)
