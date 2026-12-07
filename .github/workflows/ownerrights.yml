@@ -1,0 +1,161 @@
+name: ownerrights
+# OWNER_RIGHTS@ (draft-ietf-nfsv4-acls-update-06 8.4.3): build the kernel,
+# the ZFS module and the tools in a FreeBSD VM with its own compiler, boot
+# them, and measure a group area on ZFS locally, through the FreeBSD NFSv4
+# client and through the Linux one.  Started by hand only.
+on:
+  workflow_dispatch:
+concurrency:
+  group: ownerrights-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          sparse-checkout: |
+            sys
+            bin/setfacl
+            bin/getfacl
+            lib/libc/posix1e
+            lib/libc/include
+            cddl
+            share/mk
+            tests/sys/acl
+            ci
+      - name: The file as of the nfsd commit, and the key of the build
+        id: src
+        run: |
+          mkdir -p out srvonly
+          c=$(git log --format=%H -1 --grep='^nfscl: Accept OWNER_RIGHTS@')
+          test -n "$c"
+          git show "$c^:sys/fs/nfs/nfs_commonacl.c" > srvonly/nfs_commonacl.c
+          if cmp -s srvonly/nfs_commonacl.c sys/fs/nfs/nfs_commonacl.c; then exit 1; fi
+          k=$(git rev-parse HEAD:sys HEAD:bin HEAD:lib HEAD:cddl HEAD:share | sha256sum | cut -c1-24)
+          echo "key=or-built-$k-$(sha256sum ci/ownerrights/build.sh | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          git log --format='%h %s' -8 | tee out/commits.txt
+      - uses: actions/cache/restore@v4
+        id: built
+        with:
+          path: built.tar.zst
+          key: ${{ steps.src.outputs.key }}
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: '15.1'
+          mem: 12288
+          cpu: 4
+          sync: 'no'
+          copyback: false
+          run: uname -a
+      - name: Scripts and tests into the VM
+        run: |
+          ssh freebsd 'mkdir -p /var/tmp/or/ci /var/tmp/or/out /var/tmp/or/srvonly /usr/orsrc'
+          scp -q ci/ownerrights/*.sh freebsd:/var/tmp/or/ci/
+          scp -q srvonly/nfs_commonacl.c freebsd:/var/tmp/or/srvonly/
+          tar -cf - tests/sys/acl | ssh freebsd 'tar -xf - -C /usr/orsrc'
+      - name: Members and tools
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/users.sh' 2>&1 | tee out/users.txt || true
+          sh ci/ownerrights/linux-client.sh 2>&1 | tee out/linux-client.txt || true
+      - name: Control and regression tests on the release's kernel
+        timeout-minutes: 15
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/t-control.sh' > out/control-stock.txt 2> out/control-stock.err || true
+          cat out/control-stock.err; wc -l out/control-stock.txt
+          ssh freebsd 'sh /var/tmp/or/ci/regress.sh /usr/orsrc' > out/regress-stock.txt 2> out/regress-stock.err || true
+          cat out/regress-stock.err out/regress-stock.txt
+      - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
+        timeout-minutes: 80
+        run: |
+          tar -cf - --exclude=.git --exclude=sys/contrib/device-tree --exclude=./ci --exclude=./out . |
+              ssh freebsd 'tar -xf - -C /usr/orsrc'
+          ssh -o ServerAliveInterval=30 freebsd 'sh /var/tmp/or/ci/build.sh /usr/orsrc' 2>&1 | tee out/build.txt
+          scp -q freebsd:/var/tmp/or/out/built.tar.zst .
+      - name: Build logs
+        if: failure()
+        run: scp -q 'freebsd:/var/tmp/or/out/*.log' out/ || true
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: built.tar.zst
+          key: ${{ steps.src.outputs.key }}
+      - name: Put a build from the cache in place
+        if: steps.built.outputs.cache-hit == 'true'
+        run: |
+          scp -q built.tar.zst freebsd:/var/tmp/or/out/
+          ssh freebsd 'tar -xf /var/tmp/or/out/built.tar.zst -C / && ls -l /boot/kernel.or/kernel /boot/kernel.so/kernel /var/tmp/or/bin'
+      - name: Boot the built kernel
+        run: sh ci/ownerrights/boot.sh kernel.or 2>&1 | tee out/boot-or.txt
+      - name: On the machine itself
+        timeout-minutes: 15
+        run: ssh freebsd 'sh /var/tmp/or/ci/t-local.sh' 2>&1 | tee out/local.txt || true
+      - name: The feature
+        timeout-minutes: 10
+        run: ssh freebsd 'sh /var/tmp/or/ci/t-feature.sh' 2>&1 | tee out/feature.txt || true
+      - name: Control and regression tests on the built kernel
+        timeout-minutes: 15
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/t-control.sh built' > out/control-built.txt 2> out/control-built.err || true
+          cat out/control-built.err; wc -l out/control-built.txt
+          ssh freebsd 'sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-built.txt 2> out/regress-built.err || true
+          cat out/regress-built.err out/regress-built.txt
+          echo "--- control, release against built"
+          diff -u out/control-stock.txt out/control-built.txt | tee out/control.diff && echo "control: the same" || true
+          echo "--- tests/sys/acl, release against built"
+          diff -u out/regress-stock.txt out/regress-built.txt | tee out/regress.diff && echo "regress: the same" || true
+      - name: NFS server
+        run: ssh freebsd 'sh /var/tmp/or/ci/nfs-server.sh /tank/s' 2>&1 | tee out/nfs-server.txt || true
+      - name: The FreeBSD client, 4.1 and 4.2
+        timeout-minutes: 15
+        run: |
+          for v in 1 2; do
+            ssh freebsd "sh /var/tmp/or/ci/t-nfs-fbsd.sh $v" 2>&1 | tee out/nfs-fbsd-4.$v.txt || true
+          done
+      - name: The Linux client, 4.1 and 4.2
+        timeout-minutes: 15
+        run: |
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          for v in 4.1 4.2; do
+            sh ci/ownerrights/t-nfs-linux.sh "$PWD/out" $v || true
+          done
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
+      - name: Boot the kernel whose client does not know the who
+        run: sh ci/ownerrights/boot.sh kernel.so 2>&1 | tee out/boot-so.txt
+      - name: The FreeBSD client before the change
+        timeout-minutes: 10
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
+          ssh freebsd 'sh /var/tmp/or/ci/t-nfs-fbsd.sh 1' 2>&1 | tee out/nfs-fbsd-before-4.1.txt || true
+      - name: Boot the release's kernel
+        run: sh ci/ownerrights/boot.sh kernel 2>&1 | tee out/boot-stock.txt
+      - name: The release against the pools and the who
+        timeout-minutes: 10
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/t-old.sh' 2>&1 | tee out/old.txt || true
+          ssh freebsd 'sh /var/tmp/or/ci/nfs-server.sh /tank3' 2>&1 | tee -a out/nfs-server.txt || true
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          sh ci/ownerrights/t-nfs-linux-old.sh "$PWD/out" || true
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
+      - name: Kernel messages
+        if: always()
+        run: |
+          ssh -o ConnectTimeout=20 freebsd 'uptime; ls /var/crash; dmesg -a | tail -150' > out/dmesg.txt 2>&1 || true
+          ssh -o ConnectTimeout=20 freebsd 'grep -i -E "panic|KASSERT|assert" /var/log/messages | tail -20' > out/panic.txt 2>&1 || true
+          cat out/panic.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ownerrights
+          path: out/
+          retention-days: 30

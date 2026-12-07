@@ -1,0 +1,15 @@
+#!/bin/sh
+# regress.sh SRC [built]: tests/sys/acl of the tree, with the release's
+# setfacl, getfacl and zpool or with the built ones.
+. /var/tmp/or/ci/lib.sh
+S=$1
+[ "${2:-}" = built ] && built
+proof >&2
+cd $S/tests/sys/acl || exit 1
+for t in 00 01 02 03 04; do
+	echo "### $t.sh"
+	sh ./$t.sh 2>$O/out/regress-$t.err
+	echo "rc=$?"
+	grep -c . $O/out/regress-$t.err | sed 's/^/stderr lines: /'
+	grep -E -- '-- failed|commands \(' $O/out/regress-$t.err | cut -c1-120
+done
