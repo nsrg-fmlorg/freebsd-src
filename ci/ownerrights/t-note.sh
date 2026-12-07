@@ -51,7 +51,8 @@ echo "--- note/a mounted again"
 su -m m1 -c "sh -c 'echo a > /note/a/or2/f'"
 chmod 640 /note/a/or2/f; echo "  lines before the mount: $(lines)"
 zfs unmount note/a; zfs mount note/a
-chmod 600 /note/a/or2/f; echo "  lines: $(lines)"
+su -m m1 -c "sh -c 'echo a > /note/a/or2/g'"
+chmod 640 /note/a/or2/g; echo "  lines: $(lines)"
 dmesg -a | grep 'as aclmode=discard has it' | sed 's/^/    /'
 zpool destroy note
 rm -rf /var/tmp/many
