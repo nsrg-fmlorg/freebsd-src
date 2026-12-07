@@ -5404,6 +5404,7 @@ zfs_freebsd_setattr(struct vop_setattr_args *ap)
 	xvattr_t xvap;
 	ulong_t fflags;
 	uint64_t zflags;
+	int flags = 0;
 
 	vattr_init_mask(vap);
 	vap->va_mask &= ~AT_NOSET;
@@ -5505,7 +5506,16 @@ zfs_freebsd_setattr(struct vop_setattr_args *ap)
 		xvap.xva_vattr.va_mask |= AT_XVATTR;
 		XVA_SET_REQ(&xvap, XAT_CREATETIME);
 	}
-	return (zfs_setattr(VTOZ(vp), (vattr_t *)&xvap, 0, cred, NULL));
+#ifdef VA_NOACLCHECK
+	/*
+	 * A file server in the kernel that has to let a request through
+	 * whatever the ACL says: nfsd, for the SETATTR after an NFSv4
+	 * EXCLUSIVE4 create (RFC 8881 6.4.3).  It has checked who is asking.
+	 */
+	if (vap->va_vaflags & VA_NOACLCHECK)
+		flags |= ATTR_NOACLCHECK;
+#endif
+	return (zfs_setattr(VTOZ(vp), (vattr_t *)&xvap, flags, cred, NULL));
 }
 
 #ifndef _SYS_SYSPROTO_H_

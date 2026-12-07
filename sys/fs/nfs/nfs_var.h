@@ -132,6 +132,7 @@ void nfsd_disabledelegation(vnode_t, NFSPROC_T *);
 int nfsrv_checksetattr(vnode_t, struct nfsrv_descript *,
     nfsv4stateid_t *, struct nfsvattr *, nfsattrbit_t *, struct nfsexstuff *,
     NFSPROC_T *);
+bool nfsrv_exclsetattr(struct nfsrv_descript *, vnode_t, NFSPROC_T *);
 int nfsrv_checkgetattr(struct nfsrv_descript *, vnode_t,
     struct nfsvattr *, nfsattrbit_t *, NFSPROC_T *);
 int nfsrv_nfsuserdport(struct nfsuserd_args *, NFSPROC_T *);
@@ -444,6 +445,7 @@ int nfsrv_dissectace(struct nfsrv_descript *, struct acl_entry *,
 uint32_t nfs_aceperm(acl_perm_t);
 int nfsrv_dissectposixace(struct nfsrv_descript *, struct acl_entry *,
     bool, int *, int *);
+bool nfsrv_aclhaswho(NFSACL_T *);
 int nfsrv_buildacl(struct nfsrv_descript *, NFSACL_T *, __enum_uint8(vtype),
     NFSPROC_T *);
 int nfsrv_buildposixacl(struct nfsrv_descript *, NFSACL_T *, acl_type_t);

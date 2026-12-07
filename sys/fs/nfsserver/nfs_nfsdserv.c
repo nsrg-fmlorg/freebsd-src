@@ -411,6 +411,8 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 	nfsv4stateid_t stateid;
 	NFSACL_T *aclp = NULL, *daclp = NULL;
 	struct thread *p = curthread;
+	struct ucred *tcred;
+	bool exclsetattr = false;
 
 	NFSZERO_ATTRBIT(&retbits);
 	if (nd->nd_repstat) {
@@ -523,6 +525,21 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 		nd->nd_repstat = nfsrv_checksetattr(vp, nd, &stateid,
 		    &nva, &attrbits, exp, p);
 
+	/*
+	 * RFC 8881 Sec. 6.4.3 item 4: after a create that could give no
+	 * attributes, the server SHOULD let the Setattr that sets them
+	 * succeed whatever permissions the object was made with, "even
+	 * though WRITE_ACL is implicitly denied" to the owner.  WRITE_ACL
+	 * is what the mode and the ACL are set under, so those two are
+	 * set without asking the file's ACL, once, for the owner alone.
+	 */
+	if (nd->nd_repstat == 0 && (nd->nd_flag & ND_NFSV4) != 0 &&
+	    nva2.na_uid == nd->nd_cred->cr_uid &&
+	    (NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_MODE) ||
+	     NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_MODESETMASKED) ||
+	     NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_ACL)))
+		exclsetattr = nfsrv_exclsetattr(nd, vp, p);
+
 	if (!nd->nd_repstat && (nd->nd_flag & ND_NFSV4)) {
 	    u_long oldflags;
 
@@ -587,6 +604,10 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 		 NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_MODESETMASKED))) {
 		NFSVNO_ATTRINIT(&nva2);
 		NFSVNO_SETATTRVAL(&nva2, mode, nva.na_mode);
+		if (exclsetattr) {
+			nva2.na_vaflags |= VA_NOACLCHECK;
+			NFSVNO_SETACTIVE(&nva2, vaflags);
+		}
 		nd->nd_repstat = nfsvno_setattr(vp, &nva2, nd->nd_cred, p,
 		    exp);
 		if (!nd->nd_repstat) {
@@ -635,8 +656,15 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 #ifdef NFS4_ACL_EXTATTR_NAME
 	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
 		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_ACL)) {
+		/*
+		 * VOP_SETACL() has no flag to say the caller has checked,
+		 * so the server's own credentials say it.
+		 */
+		tcred = exclsetattr ? newnfs_getcred() : nd->nd_cred;
 		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4,
-		    nd->nd_cred, p);
+		    tcred, p);
+		if (exclsetattr)
+		    NFSFREECRED(tcred);
 		if (!nd->nd_repstat)
 		    NFSSETBIT_ATTRBIT(&retbits, NFSATTRBIT_ACL);
 	    }
@@ -2997,6 +3025,7 @@ nfsrvd_open(struct nfsrv_descript *nd, __unused int isdgram,
 	struct nfsstate *stp = NULL;
 	int error = 0, create, claim, override;
 	int exclusive_flag = NFSV4_EXCLUSIVE_NONE;
+	bool exclcreate = false;
 	u_int32_t rflags = NFSV4OPEN_LOCKTYPEPOSIX, acemask;
 	int how = NFSCREATE_UNCHECKED;
 	int32_t cverf[2], tverf[2] = { 0, 0 };
@@ -3259,8 +3288,10 @@ nfsrvd_open(struct nfsrv_descript *nd, __unused int isdgram,
 			}
 			break;
 		    case NFSCREATE_EXCLUSIVE:
-			if (nd->nd_repstat == 0 && named.ni_vp == NULL)
+			if (nd->nd_repstat == 0 && named.ni_vp == NULL) {
 				nva.na_mode = 0;
+				exclcreate = true;
+			}
 			exclusive_flag = NFSV4_EXCLUSIVE;
 			/* FALLTHROUGH */
 		    case NFSCREATE_EXCLUSIVE41:
@@ -3390,7 +3421,11 @@ nfsrvd_open(struct nfsrv_descript *nd, __unused int isdgram,
 
 	/*
 	 * Do the open locking/delegation stuff.
+	 * An open that has just made its file with no attributes is marked,
+	 * for the Setattr the client has to send next.
 	 */
+	if (!nd->nd_repstat && exclcreate)
+		stp->ls_flags |= NFSLCK_EXCLCREATE;
 	if (!nd->nd_repstat)
 	    nd->nd_repstat = nfsrv_openctrl(nd, vp, &stp, clientid, &stateid,
 		&delegstateid, &rflags, exp, p, nva.na_filerev);

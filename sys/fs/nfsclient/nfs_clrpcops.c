@@ -5486,6 +5486,9 @@ nfsrpc_setacl(struct vnode *vp, acl_type_t acltype, struct ucred *cred,
 	    NFSATTRBIT_POSIXDEFAULTACL)) &&
 	    (acltype == ACL_TYPE_ACCESS || acltype == ACL_TYPE_DEFAULT))
 		return (EOPNOTSUPP);
+	/* Do not send an ACL short of the entries that cannot be named. */
+	if (acltype == ACL_TYPE_NFS4 && !nfsrv_aclhaswho(aclp))
+		return (EINVAL);
 	error = nfsrpc_setattr(vp, NULL, aclp, acltype, cred, p, NULL, NULL);
 	return (error);
 }

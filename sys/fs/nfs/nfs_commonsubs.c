@@ -2851,6 +2851,7 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 	NFSACL_T *aclp, *naclp = NULL, *paclp, *npaclp = NULL, *daclp;
 	NFSACL_T *ndaclp = NULL;
 	short irflag;
+	bool nowho;
 #ifdef QUOTA
 	struct dqblk dqb;
 	uid_t savuid;
@@ -2933,9 +2934,20 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 				NFSVOPUNLOCK(vp);
 			} else
 				error = NFSERR_PERM;
-			if (error != 0) {
+			/*
+			 * An entry with a tag that has no who cannot go in
+			 * the reply, and the ACL without it is another ACL,
+			 * which the client would write back.  RFC 8881
+			 * Sec. 18.7.3 has the server return an error when it
+			 * cannot obtain the value of an attribute it
+			 * supports; NFS4ERR_SERVERFAULT (Sec. 15.1.1.6) is
+			 * the one for what no other error describes.
+			 */
+			nowho = (error == 0 && !nfsrv_aclhaswho(naclp));
+			if (error != 0 || nowho) {
 				if (reterr) {
-					nd->nd_repstat = NFSERR_ACCES;
+					nd->nd_repstat = nowho ?
+					    NFSERR_SERVERFAULT : NFSERR_ACCES;
 					free(fs, M_STATFS);
 					return (0);
 				}
