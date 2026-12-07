@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Copyright (c) 2026 Showta Ishizaki
+#
+
+# This is a tools-level test for the owner_rights@ entry of NFSv4 ACLs,
+# OWNER_RIGHTS@ in draft-ietf-nfsv4-acls-update.  Run it as root on ZFS,
+# with the default aclmode and aclinherit:
+#
+# /usr/tests/sys/acl/run /usr/tests/sys/acl/tools-nfs4-owner-rights.test
+#
+# WARNING: Creates files in unsafe way.
+
+$ whoami
+> root
+$ umask 022
+
+# The entry goes in and comes out.
+$ mkdir ddd
+$ setfacl -a0 owner_rights@:c:fd:allow ddd
+$ getfacl -q ddd
+>      owner_rights@:----------c---:fd-----:allow
+>             owner@:rwxp--aARWcCos:-------:allow
+>             group@:r-x---a-R-c--s:-------:allow
+>          everyone@:r-x---a-R-c--s:-------:allow
+
+# A file made in the directory inherits it, and the entries made from the
+# mode do not give the owner read_acl or write_acl back.
+$ touch ddd/xxx
+$ chown nobody ddd/xxx
+$ getfacl -q ddd/xxx
+>      owner_rights@:----------c---:------I:allow
+>             owner@:rw-p--aARW--os:-------:allow
+>             group@:r-----a-R-c--s:-------:allow
+>          everyone@:r-----a-R-c--s:-------:allow
+
+# The owner may read the ACL, as the entry grants that, and may change
+# neither the ACL nor the mode.
+$ su nobody
+$ getfacl -q ddd/xxx
+>      owner_rights@:----------c---:------I:allow
+>             owner@:rw-p--aARW--os:-------:allow
+>             group@:r-----a-R-c--s:-------:allow
+>          everyone@:r-----a-R-c--s:-------:allow
+$ chmod 600 ddd/xxx
+> chmod: ddd/xxx: Operation not permitted
+$ setfacl -b ddd/xxx
+> setfacl: ddd/xxx: acl_set_file() failed: Operation not permitted
+$ setfacl -m everyone@:w::allow ddd/xxx
+> setfacl: ddd/xxx: acl_set_file() failed: Operation not permitted
+$ ls -l ddd/xxx | cut -d' ' -f1
+> -rw-r--r--+
+
+# Privilege is not one of the owner's rights and is not cancelled.  The
+# entry survives the chmod.
+$ su
+$ chmod 600 ddd/xxx
+$ getfacl -q ddd/xxx
+>      owner_rights@:----------c---:------I:allow
+>             owner@:rw-p--aARW--os:-------:allow
+>             group@:------a-R-c--s:-------:allow
+>          everyone@:------a-R-c--s:-------:allow
+
+# With write_acl granted in the entry the owner has it again.
+$ setfacl -m owner_rights@:cC::allow ddd/xxx
+$ su nobody
+$ chmod 644 ddd/xxx
+$ ls -l ddd/xxx | cut -d' ' -f1
+> -rw-r--r--+
+
+# Without the entry everything is as before.
+$ su
+$ touch yyy
+$ chown nobody yyy
+$ su nobody
+$ chmod 600 yyy
+$ ls -l yyy | cut -d' ' -f1
+> -rw-------
+$ su
+$ rm -rf ddd yyy
