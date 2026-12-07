@@ -15,7 +15,9 @@ sysctl vfs.nfsd.xdacl vfs.acl_nfs4_extwho vfs.nfsd.create_acl_asgiven
 truth() { echo "    server: $($B/acltype get 5 $1 | tr '\n' ' ' | sed 's/  */ /g')"; }
 D=/tank/s/xf$V; rm -rf $D; mkdir $D; chown root:proj $D; chmod 770 $D
 $B/acltype set 5 $D "owner_rights@:c:fd:allow,group:proj:rwxpDdaARWcs:fd:allow,owner@:full_set::allow" >/dev/null
-mk() { rm -f $D/f; su -m m1 -c "umask 022; echo a > $D/f"; }
+# Made through the client: a file made anew on the server would leave the
+# client with a stale handle for the name.
+mk() { rm -f $f; su -m m1 -c "umask 022; echo a > $f"; }
 mkdir -p $m
 mount -t nfs -o nfsv4,minorversion=$V 127.0.0.1:/tank/s $m
 echo "mount rc=$?"
@@ -25,7 +27,7 @@ echo "  getfacl through the client:"; getfacl -q $f 2>&1 | sed 's/^/    /'
 echo "  acltype 4 and 5 through the client:"
 $B/acltype get 4 $f 2>&1 | sed 's/^/    4: /'; $B/acltype get 5 $f 2>&1 | sed 's/^/    5: /'
 echo "--- root writes back what getfacl shows (getfacl | setfacl -b -M)"
-mk; getfacl -q $f >/var/tmp/xf.txt 2>&1; setfacl -b -M /var/tmp/xf.txt $f
+mk; getfacl -q $f >/var/tmp/xf.txt 2>/var/tmp/xf.err; setfacl -b -M /var/tmp/xf.txt $f
 echo "  rc=$?"; truth $D/f
 echo "--- root adds an entry (setfacl -m u:out:r::allow)"
 mk; setfacl -m u:out:r::allow $f; echo "  rc=$?"; truth $D/f

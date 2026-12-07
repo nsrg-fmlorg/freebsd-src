@@ -237,6 +237,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         run: |
+          # t-excl.sh stops the server at its end.
+          ssh freebsd 'sh /var/tmp/or/ci/nfs-server.sh /tank/s' >/dev/null 2>&1 || true
           for a in 0 1; do
             ssh freebsd "sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.create_acl_asgiven=0 vfs.nfsd.xdacl=$a; TMO=30 sh /var/tmp/or/ci/t-xdacl-fbsd.sh 1" 2>&1 |
                 tee out/xdacl-fbsd-so-a$a-4.1.txt || true

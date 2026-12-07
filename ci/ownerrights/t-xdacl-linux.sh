@@ -10,9 +10,8 @@ B=/var/tmp/or/bin
 A=$OUT/xl-acl.txt
 srv() { ssh freebsd "$B/acltype get 5 /tank/s/$1" | tr '\n' ' ' | sed 's/  */ /g'; }
 truth() { echo "    server: $(srv $1)"; }
-mk() {
-	ssh freebsd "rm -f /tank/s/xl/f; su -m m1 -c 'umask 022; echo a > /tank/s/xl/f'"
-}
+# Made through the client, so that it holds no stale handle for the name.
+mk() { sudo rm -f $m/xl/f; sudo -u m1 sh -c "umask 022; echo a > $m/xl/f"; }
 {
 	uname -r; dpkg -s nfs4-acl-tools 2>/dev/null | grep -i '^version'
 	ssh freebsd 'sysctl vfs.nfsd.xdacl vfs.acl_nfs4_extwho'

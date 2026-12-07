@@ -43,7 +43,10 @@ def name(st):
     return nfsstat4.get(st, st) if isinstance(st, int) else st
 def t(what, got, want):
     global fails
-    want = want if isinstance(want, list) else [want]
+    # A list of statuses is any of them; a list of ACEs is the one value.
+    if not isinstance(want, list) or (want and isinstance(want[0], tuple)) or \
+       (not want and isinstance(got, list)):
+        want = [want]
     ok = got in want
     print('%s %s: got %s, want %s' % ('ok    ' if ok else 'FAILED', what,
           name(got), [name(w) for w in want]))
@@ -411,9 +414,12 @@ def exclusive(d, a, b, given):
               any(ext(e) for e in v), True)
         # The one SETATTR let through was that of the ACL, if it was; and
         # without OWNER_RIGHTS@ left the owner may chmod as ever.
+        # An OWNER@ ACE that names WRITE_ACL grants it even under
+        # OWNER_RIGHTS@ (draft-06 8.4.3 cancels what is implied), so the
+        # ACL set here frees the first chmod; the chmod then rewrites
+        # that ACE (aclmode=passthrough) and the next one is refused.
         free = st == NFS4_OK and (attr == XDACL or b)
-        t('%s, then of the mode' % w, put_mode(m1, fh, 0o640),
-          NFS4ERR_PERM if st == NFS4_OK and not free else NFS4_OK)
+        t('%s, then of the mode' % w, put_mode(m1, fh, 0o640), NFS4_OK)
         t('%s, then of the mode again' % w, put_mode(m1, fh, 0o600),
           NFS4_OK if free else NFS4ERR_PERM)
         close_file(m1, fh, sid)
