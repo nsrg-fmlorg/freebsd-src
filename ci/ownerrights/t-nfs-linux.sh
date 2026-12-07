@@ -73,8 +73,11 @@ area() { # dir label extra-aces
 	sudo nfs4_getfacl $f | sed 's/^/    /'; state $f
 	echo "--- root writes the raw xattr back (getfattr | setfattr system.nfs4_acl)"
 	fresh $f
-	v=$(sudo getfattr --only-values -e hex -n system.nfs4_acl $f 2>/dev/null | tail -1)
-	sudo setfattr -n system.nfs4_acl -v "$v" $f; echo "  rc=$?"; state $f
+	v=$(sudo getfattr -e hex -n system.nfs4_acl $f 2>/dev/null |
+	    sed -n 's/^system.nfs4_acl=//p')
+	echo "  $(echo "$v" | cut -c1-60)..."
+	sudo setfattr -n system.nfs4_acl -v "$v" $f; echo "  rc=$?"
+	sudo nfs4_getfacl $f | sed 's/^/    /'; state $f
 	echo "--- root: chmod 660"
 	fresh $f; sudo chmod 660 $f; echo "  rc=$?"
 	sudo nfs4_getfacl $f | sed 's/^/    /'; state $f

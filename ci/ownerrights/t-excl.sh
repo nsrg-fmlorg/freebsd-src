@@ -35,6 +35,8 @@ for v in 1 0; do
 			fresh /mnt/x/$a/f
 			as m1 "vim -u NONE -i NONE -es -c 'normal Ax' -c wq /mnt/x/$a/f"
 			echo "    content: $(tr '\n' '|' </xcl/$ds/$a/f)"
+			PIPE=1 as m1 "vim -u NONE -i NONE -es -c 'normal Ay' -c wq /mnt/x/$a/f"
+			echo "    content: $(tr '\n' '|' </xcl/$ds/$a/f)"
 		done
 		umount /mnt/x
 	done

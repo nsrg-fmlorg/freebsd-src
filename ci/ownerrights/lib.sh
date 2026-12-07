@@ -45,7 +45,12 @@ hung() {
 
 # as USER COMMAND: run it, show rc and the first lines of output.
 as() {
-	su -m "$1" -c "$2" >$O/out/as.out 2>&1 </dev/null &
+	if [ -n "${PIPE:-}" ]; then
+		# The output goes down a pipe, as in $(...).
+		su -m "$1" -c "$2" 2>&1 </dev/null | cat >$O/out/as.out &
+	else
+		su -m "$1" -c "$2" >$O/out/as.out 2>&1 </dev/null &
+	fi
 	p=$!; n=0
 	while kill -0 $p 2>/dev/null; do
 		n=$((n + 1))
@@ -53,6 +58,8 @@ as() {
 		sleep 0.1
 	done
 	wait $p; r=$?
+	# Down a pipe the status is cat's; only whether it came back counts.
+	[ -z "${PIPE:-}" ] || r='-'
 	echo "  rc=$r $1: $2" | cut -c1-120
 	head -4 $O/out/as.out | sed 's/^/    out: /' | cut -c1-150
 }
