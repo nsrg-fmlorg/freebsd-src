@@ -1665,8 +1665,17 @@ nfsv4_loadattr(struct nfsrv_descript *nd, vnode_t vp,
 			/*
 			 * An nfsacl41, RFC 8881 6.4.3.2.  na41_flag is not kept
 			 * by this implementation and is not compared; the
-			 * ACEs are what the acl has.
+			 * ACEs are what the acl has.  Unless the server
+			 * serves it, a VERIFY of it is of a number the server
+			 * does not know, as in the default case below.
 			 */
+			if (compare && (nfsrv_xdacl == 0 ||
+			    (nd->nd_flag & ND_NFSV41) == 0)) {
+				if (!(*retcmpp))
+					*retcmpp = NFSERR_ATTRNOTSUPP;
+				bitpos = NFSATTRBIT_MAX;
+				break;
+			}
 			NFSM_DISSECT(tl, u_int32_t *, NFSX_UNSIGNED);
 			attrsum += NFSX_UNSIGNED;
 			/* FALLTHROUGH */
