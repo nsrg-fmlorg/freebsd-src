@@ -3,6 +3,12 @@ name: ownerrights
 # the ZFS module and the tools in a FreeBSD VM with its own compiler, boot
 # them, and measure a group area on ZFS locally, through the FreeBSD NFSv4
 # client and through the Linux one.  Started by hand only.
+#
+# The tree has the switches of ACL_TYPE_NFS4X and the xdacl; set as
+# below, the server is as the one before them, and those steps are the
+# measurements of that version done again (the control):
+#	vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1
+# The steps named "xdacl" measure the switches as they come and the rest.
 on:
   workflow_dispatch:
 concurrency:
@@ -16,7 +22,7 @@ defaults:
 jobs:
   measure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,16 +54,14 @@ jobs:
               if cmp -s "variants/$n/$i" "$i"; then exit 1; fi
             done
           }
-          # so: the client does not know the who.  b4: the server before
-          # it let the SETATTR after an EXCLUSIVE4 create through.  nt:
-          # the NFS code has no who for a tag ZFS stores.
+          # so: the client does not know the who.  nt: the NFS code has no
+          # who for a tag ZFS stores.
           variant so '^nfscl: Accept OWNER_RIGHTS@' sys/fs/nfs/nfs_commonacl.c
-          variant b4 '^nfsd: Let the Setattr after an EXCLUSIVE4' sys/fs/nfsserver/nfs_nfsdserv.c
           mkdir -p variants/nt/sys/fs/nfs
           python3 ci/ownerrights/notag.py sys/fs/nfs/nfs_commonacl.c > variants/nt/sys/fs/nfs/nfs_commonacl.c
           (cd variants && find . -type f | sort | xargs sha256sum) | tee out/variants.txt
           k=$(git rev-parse HEAD:sys HEAD:bin HEAD:lib HEAD:cddl HEAD:share | sha256sum | cut -c1-24)
-          echo "key=or-built-$k-$(cat ci/ownerrights/build.sh out/variants.txt | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          echo "key=or-built-$k-$(cat ci/ownerrights/build.sh ci/ownerrights/acltype.c out/variants.txt | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
           git log --format='%h %s' -12 | tee out/commits.txt
       - uses: actions/cache/restore@v4
         id: built
@@ -75,7 +79,7 @@ jobs:
       - name: Scripts and tests into the VM
         run: |
           ssh freebsd 'mkdir -p /var/tmp/or/ci /var/tmp/or/out /usr/orsrc'
-          scp -q ci/ownerrights/*.sh freebsd:/var/tmp/or/ci/
+          scp -q ci/ownerrights/*.sh ci/ownerrights/*.c freebsd:/var/tmp/or/ci/
           scp -q -r variants freebsd:/var/tmp/or/
           tar -cf - tests/sys/acl | ssh freebsd 'tar -xf - -C /usr/orsrc'
       - name: Members and tools
@@ -113,6 +117,8 @@ jobs:
           ssh freebsd 'tar -xf /var/tmp/or/out/built.tar.zst -C / && ls -l /boot/kernel.*/kernel /var/tmp/or/bin'
       - name: Boot the built kernel
         run: sh ci/ownerrights/boot.sh kernel.or 2>&1 | tee out/boot-or.txt
+      - name: The switches as the version before
+        run: ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1'
       - name: On the machine itself
         continue-on-error: true
         timeout-minutes: 15
@@ -159,20 +165,44 @@ jobs:
           done
           sh ci/ownerrights/pynfs.sh "$PWD/out" && sh ci/ownerrights/excl.sh "$PWD/out" or || true
           pkill -f -- '-L 2049:127.0.0.1:2049' || true
-      - name: Boot the kernel whose server is as it was before
-        run: sh ci/ownerrights/boot.sh kernel.b4 2>&1 | tee out/boot-b4.txt
-      - name: Exclusive creates before the change, the same way
+      - name: xdacl, on the machine itself
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 15
         run: |
-          mkdir -p out/b4
-          ssh freebsd 'sh /var/tmp/or/ci/t-excl.sh built' 2>&1 | tee out/excl-b4.txt || true
-          ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=0'
+          ssh freebsd 'sh /var/tmp/or/ci/t-xdacl-local.sh' 2>&1 | tee out/xdacl-local.txt || true
+          ssh freebsd 'sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-xdacl.txt 2> out/regress-xdacl.err || true
+          echo "--- tests/sys/acl, release against built with the switches as they come"
+          diff -u out/regress-stock.txt out/regress-xdacl.txt && echo "regress: the same" || true
+      - name: xdacl, by pynfs and the Linux client
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
           ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
           sleep 2
-          sh ci/ownerrights/excl.sh "$PWD/out" b4 || true
-          sh ci/ownerrights/t-nfs-linux.sh "$PWD/out/b4" 4.0 || true
+          sh ci/ownerrights/pynfs.sh "$PWD/out" || true
+          cp ci/ownerrights/xdacl.py "$HOME/pynfs/nfs4.1/"
+          cp ci/ownerrights/xdacl40.py "$HOME/pynfs/nfs4.0/"
+          (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./xdacl.py /tank/s) 2>&1 | tee out/xdacl.txt || true
+          (cd "$HOME/pynfs/nfs4.0" && timeout 120 python3 ./xdacl40.py /tank/s) 2>&1 | tee out/xdacl40.txt || true
+          for a in 0 1; do
+            ssh freebsd "sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.xdacl=$a"
+            TAG=-a$a sh ci/ownerrights/t-xdacl-linux.sh "$PWD/out" 4.1 || true
+          done
+          TAG=-a1 sh ci/ownerrights/t-xdacl-linux.sh "$PWD/out" 4.0 || true
+          ssh freebsd 'sysctl vfs.nfsd.xdacl=0'
           pkill -f -- '-L 2049:127.0.0.1:2049' || true
+      - name: xdacl, the FreeBSD client of the tree
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          for a in 0 1; do
+            for v in 1 2; do
+              ssh freebsd "sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.xdacl=$a; TMO=30 sh /var/tmp/or/ci/t-xdacl-fbsd.sh $v" 2>&1 |
+                  tee out/xdacl-fbsd-a$a-4.$v.txt || true
+            done
+          done
+          ssh freebsd 'sysctl vfs.nfsd.xdacl=0'
       - name: Boot the kernel whose NFS code has no who for the tag
         run: sh ci/ownerrights/boot.sh kernel.nt 2>&1 | tee out/boot-nt.txt
       - name: An ACL with an entry the server cannot name
@@ -180,6 +210,7 @@ jobs:
         timeout-minutes: 10
         run: |
           ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1'
           ssh freebsd 'sh /var/tmp/or/ci/t-notag.sh' 2>&1 | tee out/notag.txt || true
           ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
           sleep 2
@@ -199,8 +230,17 @@ jobs:
         timeout-minutes: 30
         run: |
           ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1'
           ssh freebsd 'TMO=30 sh /var/tmp/or/ci/t-nfs-fbsd.sh 1' 2>&1 | tee out/nfs-fbsd-before-4.1.txt || true
           ssh freebsd 'sh /var/tmp/or/ci/t-excl.sh built' 2>&1 | tee out/excl-so.txt || true
+      - name: xdacl, the FreeBSD client that does not know the who
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          for a in 0 1; do
+            ssh freebsd "sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.create_acl_asgiven=0 vfs.nfsd.xdacl=$a; TMO=30 sh /var/tmp/or/ci/t-xdacl-fbsd.sh 1" 2>&1 |
+                tee out/xdacl-fbsd-so-a$a-4.1.txt || true
+          done
       - name: Boot the release's kernel
         run: sh ci/ownerrights/boot.sh kernel 2>&1 | tee out/boot-stock.txt
       - name: The release against the pools and the who

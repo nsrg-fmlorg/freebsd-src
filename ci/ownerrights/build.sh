@@ -35,6 +35,7 @@ rm -f $O/obj/libacl.a
 ar rcs $O/obj/libacl.a $O/obj/acl/*.o
 cc -O2 -I$I -o $O/bin/setfacl $S/bin/setfacl/*.c $O/obj/libacl.a
 cc -O2 -I$I -o $O/bin/getfacl $S/bin/getfacl/*.c $O/obj/libacl.a
+cc -O2 -I$I -o $O/bin/acltype $O/ci/acltype.c $O/obj/libacl.a
 ls -l $O/bin
 
 echo "=== libzfs, zpool, zfs"
