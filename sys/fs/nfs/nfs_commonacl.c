@@ -539,6 +539,31 @@ nfsrv_buildposixace(struct nfsrv_descript *nd, u_char *name, int namelen,
 }
 
 /*
+ * Can nfsrv_buildacl() name the who of every entry?  It leaves an entry
+ * whose tag it does not know out, so its callers ask first.
+ */
+bool
+nfsrv_aclhaswho(NFSACL_T *aclp)
+{
+	int i;
+
+	for (i = 0; i < aclp->acl_cnt; i++) {
+		switch (aclp->acl_entry[i].ae_tag) {
+		case ACL_USER_OBJ:
+		case ACL_GROUP_OBJ:
+		case ACL_EVERYONE:
+		case ACL_OWNER_RIGHTS:
+		case ACL_USER:
+		case ACL_GROUP:
+			break;
+		default:
+			return (false);
+		}
+	}
+	return (true);
+}
+
+/*
  * Build an NFSv4 ACL.
  */
 int
@@ -594,6 +619,7 @@ nfsrv_buildacl(struct nfsrv_descript *nd, NFSACL_T *aclp, __enum_uint8(vtype) ty
 				malloced = 1;
 			break;
 		default:
+			/* Not reached: see nfsrv_aclhaswho(). */
 			continue;
 		}
 		retlen += nfsrv_buildace(nd, name, namelen, type, isgroup,
