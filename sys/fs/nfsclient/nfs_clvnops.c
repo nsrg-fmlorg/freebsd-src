@@ -1920,7 +1920,8 @@ again:
 		 * file inherited takes part in it, and setting the mode
 		 * again would then be a chmod of the new file.
 		 */
-		if (NFSISSET_ATTRBIT(&attrset, NFSATTRBIT_MODE))
+		if (NFSISSET_ATTRBIT(&attrset, NFSATTRBIT_MODE) ||
+		    NFSISSET_ATTRBIT(&attrset, NFSATTRBIT_MODEUMASK))
 			vap->va_mode = (mode_t)VNOVAL;
 		if (nfscl_checksattr(vap, &nfsva)) {
 			error = nfsrpc_setattr(newvp, vap, NULL, 0,
