@@ -1597,10 +1597,6 @@ nfsrvd_mknod(struct nfsrv_descript *nd, __unused int isdgram,
 		    dirfor.na_gid == nva.na_gid)
 			NFSVNO_UNSET(&nva, gid);
 		nd->nd_repstat = nfsrv_checkuidgid(nd, &nva);
-		/* RFC 8881 18.4.3; see nfsrv_createaclinh(). */
-		if (!nd->nd_repstat)
-			nd->nd_repstat = nfsrv_createaclinh(dp, &attrbits,
-			    vtyp == VDIR, p);
 	}
 	if (nd->nd_repstat) {
 		vrele(dp);
@@ -2331,7 +2327,7 @@ nfsrvd_mkdirsub(struct nfsrv_descript *nd, struct nameidata *ndp,
 	nvap->na_flags = (u_long)VNOVAL;
 	NFSVNO_SETATTRVAL(nvap, type, VDIR);
 	nd->nd_repstat = nfsvno_mkdir(ndp, nvap, nd->nd_saveduid,
-	    nd->nd_cred, p, exp);
+	    nd->nd_cred, p, exp, attrbitp);
 	if (!nd->nd_repstat) {
 		vp = ndp->ni_vp;
 		nvap->na_flags = setflags;
