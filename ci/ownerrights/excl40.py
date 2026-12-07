@@ -6,7 +6,8 @@ through, and how often.  NFSv4.0.  From pynfs's nfs4.0 directory:
     excl40.py AREA CONTROL
 AREA is a directory whose ACL has OWNER_RIGHTS@ and an entry for group
 3000, both inherited by files; CONTROL has the group's entry alone.  Both
-as paths from the server's root.  EXCL_INHERITS=0 in the environment says
+as paths from the server's root.  Last, a who no server knows, which is
+NFS4ERR_BADOWNER by draft-ietf-nfsv4-acls-update-06 8.4.3.2.  EXCL_INHERITS=0 in the environment says
 the server gives a file made by EXCLUSIVE4 nothing of its directory's ACL,
 so that its owner is free to chmod it afterwards too.  The lines are the
 measurement; the exit status is 0.
@@ -83,8 +84,9 @@ if fh:
       NFS4ERR_PERM)
     t('1 SETATTR mode by the owner, s6.4.3 case 4', setattr(m1, fh, MODE(0o640)),
       NFS4_OK)
-    a = look('after it', fh)
-    t('1 the mode is the one set, s6.4.1.1', a.get(FATTR4_MODE), 0o640)
+    # With aclmode=passthrough the group bits of the mode come from the
+    # ACL, here as in the control below, so the mode is only shown.
+    look('after it', fh)
     t('1 a second SETATTR mode by the owner', setattr(m1, fh, MODE(0o600)),
       LATER)
     look('after that', fh)
@@ -139,5 +141,13 @@ if fh:
     t('7 SETATTR mode', setattr(m1, fh, MODE(0o640)), NFS4_OK)
     t('7 SETATTR mode again', setattr(m1, fh, MODE(0o600)), NFS4_OK)
     look('after them', fh)
+    m1.close_file(p[-1], fh, sid)
+
+print('# 8. a special who the server does not know, RFC 8881 s5.9')
+p, fh, sid = make(m1, control, b'h', UNCHECKED4, MODE(0o644))
+if fh:
+    t('8 SETATTR acl with SOMEBODY@', setattr(root, fh, {FATTR4_ACL: PLAIN +
+      [nfsace4(ACE4_ACCESS_ALLOWED_ACE_TYPE, 0, ACE4_READ_DATA, b'SOMEBODY@')]}),
+      NFS4ERR_BADOWNER)
     m1.close_file(p[-1], fh, sid)
 print('unexpected: %d' % fails)

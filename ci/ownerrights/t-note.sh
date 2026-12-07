@@ -15,6 +15,8 @@ zfs create -o aclmode=passthrough note/p
 zfs create note/plain
 zfs get -H -o name,value aclmode note/a note/b note/p note/plain
 for d in a b p; do area /note/$d/or "$ORI,$GRP"; done
+# rsync -a makes the first like its source, a directory of root's.
+area /note/a/or2 "$ORI,$GRP"
 area /note/plain/stock "$GRP"
 lines() { dmesg -a | grep -c 'as aclmode=discard has it'; }
 rm -rf /var/tmp/many; mkdir /var/tmp/many
@@ -46,9 +48,10 @@ su -m m1 -c "sh -c 'echo a > /note/plain/stock/f'"
 chmod 640 /note/plain/stock/f; getfacl -q /note/plain/stock/f | sed 's/^/    /'
 echo "  lines: $(lines)"
 echo "--- note/a mounted again"
+su -m m1 -c "sh -c 'echo a > /note/a/or2/f'"
+chmod 640 /note/a/or2/f; echo "  lines before the mount: $(lines)"
 zfs unmount note/a; zfs mount note/a
-su -m m1 -c "sh -c 'echo a > /note/a/or/again'"
-chmod 640 /note/a/or/again; echo "  lines: $(lines)"
+chmod 600 /note/a/or2/f; echo "  lines: $(lines)"
 dmesg -a | grep 'as aclmode=discard has it' | sed 's/^/    /'
 zpool destroy note
 rm -rf /var/tmp/many
