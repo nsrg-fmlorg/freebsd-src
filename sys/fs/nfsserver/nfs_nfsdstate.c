@@ -2825,7 +2825,11 @@ nfsrv_openctrl(struct nfsrv_descript *nd, vnode_t vp,
 	int readonly = 0, cbret = 1, getfhret = 0;
 	int gotstate = 0, len = 0;
 	u_char *clidp = NULL;
+	bool exclcreate;
 
+	/* For the open, not for the checks of the flags below. */
+	exclcreate = (new_stp->ls_flags & NFSLCK_EXCLCREATE) != 0;
+	new_stp->ls_flags &= ~NFSLCK_EXCLCREATE;
 	if ((new_stp->ls_flags & NFSLCK_SHAREBITS) == NFSLCK_READACCESS)
 		readonly = 1;
 	/*
@@ -3424,6 +3428,9 @@ tryagain:
 		stateidp->other[0] = openstp->ls_stateid.other[0];
 		stateidp->other[1] = openstp->ls_stateid.other[1];
 		stateidp->other[2] = openstp->ls_stateid.other[2];
+		/* See nfsrv_exclsetattr(). */
+		if (exclcreate)
+			openstp->ls_flags |= NFSLCK_EXCLCREATE;
 	}
 	NFSUNLOCKSTATE();
 	if (haslock) {
@@ -5725,6 +5732,53 @@ nfsrv_checksetattr(vnode_t vp, struct nfsrv_descript *nd,
 out:
 	NFSEXITCODE2(error, nd);
 	return (error);
+}
+
+/*
+ * Is this the Setattr that follows the Open that made the file by an
+ * EXCLUSIVE4 create?  That create cannot carry attributes, so the client
+ * has to send them in a Setattr of its own (RFC 8881 Sec. 18.16.3), and
+ * Sec. 6.4.3 item 4 has the server let that one succeed whatever
+ * permissions the file was made with.  The answer is yes once: for the
+ * first such Setattr by the user that did the Open, while the open is
+ * held.  Nothing in the Setattr names the Open, since the stateid is only
+ * there for a change of size, so the file handle and the user have to do,
+ * along with the client where the request has one (NFSv4.1 and later).
+ *
+ * EXCLUSIVE4_1 and the other creates carry their attributes and get no
+ * such Setattr.  An Open that finds the file there with its verifier does
+ * not count either: it could be repeated for another turn.
+ */
+bool
+nfsrv_exclsetattr(struct nfsrv_descript *nd, vnode_t vp, NFSPROC_T *p)
+{
+	struct nfsstate *stp;
+	struct nfslockfile *lfp;
+	fhandle_t nfh;
+	bool ret;
+
+	ret = false;
+	if (nfsrv_getlockfh(vp, NFSLCK_CHECK, NULL, &nfh, p) != 0)
+		goto out;
+	NFSLOCKSTATE();
+	if (nfsrv_getlockfile(NFSLCK_CHECK, NULL, &lfp, &nfh, 0) == 0) {
+		LIST_FOREACH(stp, &lfp->lf_open, ls_file) {
+			if ((stp->ls_flags & NFSLCK_EXCLCREATE) == 0 ||
+			    stp->ls_uid != nd->nd_cred->cr_uid ||
+			    ((nd->nd_flag & ND_IMPLIEDCLID) != 0 &&
+			     stp->ls_clp->lc_clientid.qval !=
+			     nd->nd_clientid.qval))
+				continue;
+			stp->ls_flags &= ~NFSLCK_EXCLCREATE;
+			ret = true;
+			break;
+		}
+	}
+	NFSUNLOCKSTATE();
+
+out:
+	NFSEXITCODE2(0, nd);
+	return (ret);
 }
 
 /*
