@@ -1652,6 +1652,9 @@ nfsrv_fixattr(struct nfsrv_descript *nd, vnode_t vp,
 	uid_t tuid;
 	int error;
 	nfsattrbit_t nattrbits;
+#ifdef NFS4_ACL_EXTATTR_NAME
+	struct ucred *tcred;
+#endif
 
 	/*
 	 * Maybe this should be done for V2 and 3 but it never has been
@@ -1746,14 +1749,30 @@ nfsrv_fixattr(struct nfsrv_descript *nd, vnode_t vp,
 		NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_SIZE);
 	}
 #ifdef NFS4_ACL_EXTATTR_NAME
+	/*
+	 * With vfs.nfsd.create_acl_asgiven, an ACL given at creation is set
+	 * as part of the create, RFC 8881 6.4.3 items 2 and 3, whatever the
+	 * inherited ACL leaves its creator; so with the server's
+	 * credentials.  Otherwise a create that would inherit OWNER_RIGHTS@
+	 * was refused (nfsrv_createaclinh()) and the creator's own will do.
+	 */
+	tcred = nfsrv_create_acl_asgiven != 0 ? newnfs_getcred() : nd->nd_cred;
 	if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
 	    nfsrv_useacl != 0 && aclp != NULL && aclp->acl_cnt > 0) {
-		error = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4,
-		    nd->nd_cred, p);
+		error = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4, tcred, p);
 		if (error != 0)
 			NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_ACL);
 	} else
 		NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_ACL);
+	if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL) &&
+	    nfsrv_useacl != 0 && aclp != NULL && aclp->acl_cnt > 0) {
+		error = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4X, tcred, p);
+		if (error != 0)
+			NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_XDACL);
+	} else
+		NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_XDACL);
+	if (tcred != nd->nd_cred)
+		NFSFREECRED(tcred);
 	if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_POSIXACCESSACL) &&
 	    nfsrv_useacl != 0 && aclp != NULL && aclp->acl_cnt > 0) {
 		error = nfsrv_setacl(vp, aclp, ACL_TYPE_ACCESS,
@@ -1772,6 +1791,7 @@ nfsrv_fixattr(struct nfsrv_descript *nd, vnode_t vp,
 		NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_POSIXDEFAULTACL);
 #else
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_ACL);
+	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_XDACL);
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_POSIXACCESSACL);
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_POSIXDEFAULTACL);
 #endif

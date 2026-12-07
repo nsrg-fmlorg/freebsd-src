@@ -419,6 +419,8 @@ typedef struct {
 	}								\
 	if (((n)->nd_flag & ND_NFSV42) == 0)				\
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV42_2;			\
+	if (((n)->nd_flag & ND_NFSV41) != 0 && nfsrv_xdacl != 0)	\
+		(b)->bits[2] |= NFSATTRBM_XDACL;			\
 } while (0)
 
 #define	NFSISSET_ATTRBIT(b, p)	((b)->bits[(p) / 32] & (1 << ((p) % 32)))
@@ -438,6 +440,7 @@ typedef struct {
 } while (0)
 
 #define	NFSCLRNOTFILLABLE_ATTRBIT(b, n) do { 				\
+	uint32_t _xd = (b)->bits[2] & NFSATTRBM_XDACL;		\
 	(b)->bits[0] &= NFSATTRBIT_SUPP0;	 			\
 	(b)->bits[1] &= NFSATTRBIT_SUPP1;				\
 	(b)->bits[2] &= NFSATTRBIT_SUPP2;				\
@@ -447,9 +450,12 @@ typedef struct {
 	}								\
 	if (((n)->nd_flag & ND_NFSV42) == 0)				\
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV42_2;			\
+	if (((n)->nd_flag & ND_NFSV41) != 0 && nfsrv_xdacl != 0)	\
+		(b)->bits[2] |= _xd;				\
 } while (0)
 
 #define	NFSCLRNOTSETABLE_ATTRBIT(b, n) do { 				\
+	uint32_t _xd = (b)->bits[2] & NFSATTRBM_XDACL;		\
 	(b)->bits[0] &= NFSATTRBIT_SETABLE0;	 			\
 	(b)->bits[1] &= NFSATTRBIT_SETABLE1;				\
 	(b)->bits[2] &= NFSATTRBIT_SETABLE2;				\
@@ -457,6 +463,8 @@ typedef struct {
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV41_2;			\
 	if (((n)->nd_flag & ND_NFSV42) == 0)				\
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV42_2;			\
+	if (((n)->nd_flag & ND_NFSV41) != 0 && nfsrv_xdacl != 0)	\
+		(b)->bits[2] |= _xd;				\
 } while (0)
 
 #define	NFSNONZERO_ATTRBIT(b)	((b)->bits[0] || (b)->bits[1] || (b)->bits[2])

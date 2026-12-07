@@ -123,6 +123,16 @@ print_acl(char *path, acl_type_t type, int hflag, int iflag, int nflag,
 		return (-1);
 	}
 
+	/* As in setfacl: this program knows OWNER_RIGHTS@. */
+	if (type == ACL_TYPE_NFS4) {
+		if (hflag)
+			ret = lpathconf(path, _PC_ACL_NFS4X);
+		else
+			ret = pathconf(path, _PC_ACL_NFS4X);
+		if (ret > 0)
+			type = ACL_TYPE_NFS4X;
+	}
+
 	if (hflag)
 		acl = acl_get_link_np(path, type);
 	else

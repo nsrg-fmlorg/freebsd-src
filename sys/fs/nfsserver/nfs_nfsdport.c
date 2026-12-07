@@ -171,6 +171,28 @@ int nfs_pnfsio(task_fn_t *, void *);
 
 SYSCTL_NODE(_vfs, OID_AUTO, nfsd, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
     "NFS server");
+/*
+ * The xdacl attribute (nfsproto.h) is served from NFSv4.1 on when this is
+ * set.  It is of no RFC and its number is tentative, so it is off unless
+ * asked for; off, the number is one the server does not know.
+ */
+SYSCTL_INT(_vfs_nfsd, OID_AUTO, xdacl, CTLFLAG_RW, &nfsrv_xdacl, 0,
+    "Serve the xdacl attribute, with the ACL entries the acl leaves out");
+/*
+ * RFC 8881 6.4.3 items 2 and 3 have an ACL given at creation set on the
+ * object, with inheritance a SHOULD NOT.  Where the directory would hand
+ * the object an OWNER_RIGHTS@ entry (draft-ietf-nfsv4-acls-update-06
+ * 8.4.3), that lets whoever creates a file take away what the directory
+ * means to keep from the file's owner, so by default such a create fails
+ * with NFS4ERR_PERM and makes nothing, as NTFS refuses it.  This is
+ * deliberately not the RFC.  Set, the ACL is set as given, as the RFC
+ * reads, and the Setattr after an exclusive create may set the acl as
+ * well as the mode (6.4.3 item 4).
+ */
+int nfsrv_create_acl_asgiven = 0;
+SYSCTL_INT(_vfs_nfsd, OID_AUTO, create_acl_asgiven, CTLFLAG_RW,
+    &nfsrv_create_acl_asgiven, 0,
+    "Set an ACL given at creation even where OWNER_RIGHTS@ is inherited");
 SYSCTL_INT(_vfs_nfsd, OID_AUTO, mirrormnt, CTLFLAG_RW,
     &nfsrv_enable_crossmntpt, 0, "Enable nfsd to cross mount points");
 SYSCTL_INT(_vfs_nfsd, OID_AUTO, commit_blks, CTLFLAG_RW, &nfs_commit_blks,
@@ -1992,6 +2014,17 @@ nfsvno_open(struct nfsrv_descript *nd, struct nameidata *ndp,
 		if (nd->nd_repstat != 0 && oldrepstat == 0)
 			done_namei = true;
 	}
+	/*
+	 * RFC 8881 18.16.3: NFS4ERR_PERM for createattrs with an ACE the
+	 * principal may not create files with; see nfsrv_createaclinh().
+	 */
+	if (nd->nd_repstat == 0 && ndp->ni_vp == NULL &&
+	    create == NFSV4OPEN_CREATE) {
+		nd->nd_repstat = nfsrv_createaclinh(ndp->ni_dvp, attrbitp, 0,
+		    p);
+		if (nd->nd_repstat != 0)
+			done_namei = true;
+	}
 	if (!nd->nd_repstat) {
 		if (ndp->ni_vp == NULL) {
 			/*
@@ -3249,6 +3282,14 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 		    (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_POSIXDEFAULTACL) ||
 		     NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_POSIXACCESSACL)))
 			nd->nd_repstat = NFSERR_INVAL;
+		/*
+		 * The xdacl and the acl are two views of one ACL; RFC 8881
+		 * 6.4.1 has a request that sets the acl with the dacl fail
+		 * with NFS4ERR_ATTRNOTSUPP, and this is the same case.
+		 */
+		if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
+		    NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL))
+			nd->nd_repstat = NFSERR_ATTRNOTSUPP;
 	}
 	moderet = 0;
 	for (; bitpos < NFSATTRBIT_MAX; bitpos++) {
@@ -3270,6 +3311,33 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 			attrsum += NFSX_HYPER;
 			break;
 		case NFSATTRBIT_ACL:
+			error = nfsrv_dissectacl(nd, aclp, true, false, &aceerr,
+			    &aclsize);
+			if (error)
+				goto nfsmout;
+			if (aceerr && !nd->nd_repstat)
+				nd->nd_repstat = aceerr;
+			/*
+			 * The acl does not carry OWNER_RIGHTS@ (see
+			 * acl_nfs4_extwho): a who that has no local
+			 * representation in it, RFC 8881 15.1.15.2.
+			 */
+			if (!nd->nd_repstat && aclp != NULL &&
+			    acl_nfs4_extwho == 0 && acl_nfs4_has_extwho(aclp))
+				nd->nd_repstat = NFSERR_BADOWNER;
+			attrsum += aclsize;
+			break;
+		case NFSATTRBIT_XDACL:
+			/* Unless served, a number this server does not know. */
+			if (nfsrv_xdacl == 0 ||
+			    (nd->nd_flag & ND_NFSV41) == 0) {
+				nd->nd_repstat = NFSERR_ATTRNOTSUPP;
+				bitpos = NFSATTRBIT_MAX;
+				break;
+			}
+			/* na41_flag, RFC 8881 6.4.3.2: none is kept. */
+			NFSM_DISSECT(tl, u_int32_t *, NFSX_UNSIGNED);
+			attrsum += NFSX_UNSIGNED;
 			error = nfsrv_dissectacl(nd, aclp, true, false, &aceerr,
 			    &aclsize);
 			if (error)
@@ -6911,8 +6979,9 @@ nfsrv_setacl(struct vnode *vp, NFSACL_T *aclp, acl_type_t atype,
 	int error;
 
 	if (nfsrv_useacl == 0 || (atype == ACL_TYPE_NFS4 &&
-	    nfs_supportsnfsv4acls(vp) == 0) || (atype != ACL_TYPE_NFS4 &&
-	    nfs_supportsposixacls(vp) == 0)) {
+	    nfs_supportsnfsv4acls(vp) == 0) || (atype == ACL_TYPE_NFS4X &&
+	    nfs_supportsxdacl(vp) == 0) || (atype != ACL_TYPE_NFS4 &&
+	    atype != ACL_TYPE_NFS4X && nfs_supportsposixacls(vp) == 0)) {
 		error = NFSERR_ATTRNOTSUPP;
 		goto out;
 	}
@@ -6943,6 +7012,53 @@ nfsrv_setacl(struct vnode *vp, NFSACL_T *aclp, acl_type_t atype,
 out:
 	NFSEXITCODE(error);
 	return (error);
+}
+
+/*
+ * See nfsrv_create_acl_asgiven: NFSERR_PERM if the create gives an ACL
+ * and the directory dp holds an OWNER_RIGHTS@ entry the new object would
+ * inherit (RFC 8881 6.2.1.4.1: FILE_INHERIT for a file; for a directory,
+ * DIRECTORY_INHERIT, or FILE_INHERIT without NO_PROPAGATE_INHERIT).  The
+ * directory's ACL is read with the server's credentials.
+ */
+int
+nfsrv_createaclinh(struct vnode *dp, nfsattrbit_t *attrbitp, int isdir,
+    struct thread *p)
+{
+	struct acl_entry *ep;
+	struct ucred *cred;
+	NFSACL_T *aclp;
+	int error, i, locked, ret;
+
+	if (nfsrv_create_acl_asgiven != 0 || nfsrv_useacl == 0 ||
+	    attrbitp == NULL ||
+	    (!NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
+	     !NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL)))
+		return (0);
+	aclp = acl_alloc(M_WAITOK);
+	cred = newnfs_getcred();
+	locked = VOP_ISLOCKED(dp);
+	if (locked == 0)
+		NFSVOPLOCK(dp, LK_SHARED | LK_RETRY);
+	error = VOP_GETACL(dp, ACL_TYPE_NFS4X, aclp, cred, p);
+	if (locked == 0)
+		NFSVOPUNLOCK(dp);
+	NFSFREECRED(cred);
+	ret = 0;
+	for (i = 0; error == 0 && i < aclp->acl_cnt; i++) {
+		ep = &aclp->acl_entry[i];
+		if (ep->ae_tag != ACL_OWNER_RIGHTS)
+			continue;
+		if (isdir ? (ep->ae_flags & ACL_ENTRY_DIRECTORY_INHERIT) != 0 ||
+		    (ep->ae_flags & (ACL_ENTRY_FILE_INHERIT |
+		    ACL_ENTRY_NO_PROPAGATE_INHERIT)) == ACL_ENTRY_FILE_INHERIT :
+		    (ep->ae_flags & ACL_ENTRY_FILE_INHERIT) != 0) {
+			ret = NFSERR_PERM;
+			break;
+		}
+	}
+	acl_free(aclp);
+	return (ret);
 }
 
 /*

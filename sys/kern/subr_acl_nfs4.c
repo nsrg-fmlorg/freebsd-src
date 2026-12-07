@@ -1298,6 +1298,132 @@ acl_nfs4_is_trivial(const struct acl *aclp, int file_owner_id)
 
 	return (trivial);
 }
+
+/*
+ * vfs.acl_nfs4_extwho.
+ *
+ * A program that reads an ACL, takes the entries whose who it does not
+ * know for nothing, or for those of a user, and writes the ACL back
+ * destroys them without having been asked to.  RFC 8881 6.2.1.5 lists the
+ * special identifiers every such program has had to know; OWNER_RIGHTS@
+ * of draft-ietf-nfsv4-acls-update-06 8.4.3 is the first that is not in
+ * the list.  So which type a caller names says what it knows, as
+ * ACL_TYPE_ACCESS_OLD does of struct oldacl in vfs_acl.c, and as the acl
+ * attribute does of automatic inheritance in RFC 8881 6.4.3.2.
+ *
+ * Off, an ACL read as ACL_TYPE_NFS4 has no entry of an identifier that is
+ * not in that list, one set as ACL_TYPE_NFS4 may not have any (EINVAL)
+ * and leaves those the object has where they were, and only
+ * ACL_TYPE_NFS4X carries them.  This is deliberately not what RFC 8881
+ * 6.4.1.2 has, an ACL "set as given".
+ *
+ * On, ACL_TYPE_NFS4 carries every entry and sets what it is given, as
+ * RFC 8881 says and as it was before ACL_TYPE_NFS4X; nothing then stands
+ * between an old program and the entries.
+ *
+ * The file system does the work, in its VOP_GETACL and VOP_SETACL, with
+ * the routines below.
+ */
+int	acl_nfs4_extwho = 0;
+
+SYSCTL_INT(_vfs, OID_AUTO, acl_nfs4_extwho, CTLFLAG_RW,
+    &acl_nfs4_extwho, 0,
+    "ACL_TYPE_NFS4 carries the special identifiers RFC 8881 does not list");
+
+/*
+ * Is the who of this entry a special identifier that is not in the list
+ * of RFC 8881 6.2.1.5?  Of those, struct acl has a tag for OWNER@, GROUP@
+ * and EVERYONE@; the only one from elsewhere so far is ACL_OWNER_RIGHTS.
+ */
+bool
+acl_nfs4_is_extwho(const struct acl_entry *entry)
+{
+
+	return (entry->ae_tag == ACL_OWNER_RIGHTS);
+}
+
+bool
+acl_nfs4_has_extwho(const struct acl *aclp)
+{
+	u_int i;
+
+	for (i = 0; i < aclp->acl_cnt; i++) {
+		if (acl_nfs4_is_extwho(&aclp->acl_entry[i]))
+			return (true);
+	}
+	return (false);
+}
+
+/* What ACL_TYPE_NFS4 shows of an ACL: the rest, in the order they have. */
+void
+acl_nfs4_strip_extwho(struct acl *aclp)
+{
+	u_int i, n;
+
+	for (i = n = 0; i < aclp->acl_cnt; i++) {
+		if (acl_nfs4_is_extwho(&aclp->acl_entry[i]))
+			continue;
+		if (n != i)
+			aclp->acl_entry[n] = aclp->acl_entry[i];
+		n++;
+	}
+	aclp->acl_cnt = n;
+}
+
+/*
+ * What setting aclp as ACL_TYPE_NFS4 makes of an object whose ACL is
+ * oldaclp: aclp, with the entries of oldaclp that ACL_TYPE_NFS4 does not
+ * show put back, each after as many of the others as it had before it, or
+ * at the end if there are no longer that many.  An ACL read as
+ * ACL_TYPE_NFS4 and set again unchanged is thus the ACL it was.  Where an
+ * entry stood is counted and not looked for: the entry that was next to
+ * it may be there twice, or changed, and guessing which one was meant is
+ * what this is here to avoid.
+ *
+ * ENOSPC if the result does not fit; aclp is then as it was.
+ */
+int
+acl_nfs4_keep_extwho(const struct acl *oldaclp, struct acl *aclp)
+{
+	struct acl *res;
+	u_int i, j, k, n;
+
+	for (j = n = 0; j < oldaclp->acl_cnt; j++) {
+		if (acl_nfs4_is_extwho(&oldaclp->acl_entry[j]))
+			n++;
+	}
+	if (n == 0)
+		return (0);
+	if (aclp->acl_cnt + n > ACL_MAX_ENTRIES)
+		return (ENOSPC);
+
+	res = acl_alloc(M_WAITOK);
+	res->acl_cnt = 0;
+	j = k = 0;
+	for (i = 0; i <= aclp->acl_cnt; i++) {
+		/*
+		 * Those that had i of the others before them; with aclp
+		 * at its end, all that are left.
+		 */
+		for (; j < oldaclp->acl_cnt; j++) {
+			if (acl_nfs4_is_extwho(&oldaclp->acl_entry[j])) {
+				res->acl_entry[res->acl_cnt++] =
+				    oldaclp->acl_entry[j];
+				continue;
+			}
+			if (k == i && i < aclp->acl_cnt)
+				break;
+			k++;
+		}
+		if (i < aclp->acl_cnt)
+			res->acl_entry[res->acl_cnt++] = aclp->acl_entry[i];
+	}
+	aclp->acl_cnt = res->acl_cnt;
+	memcpy(aclp->acl_entry, res->acl_entry,
+	    res->acl_cnt * sizeof(res->acl_entry[0]));
+	acl_free(res);
+	return (0);
+}
 #endif /* _KERNEL */
 
 int
