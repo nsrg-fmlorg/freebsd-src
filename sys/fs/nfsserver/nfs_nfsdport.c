@@ -1346,7 +1346,7 @@ out:
  */
 int
 nfsvno_mknod(struct nameidata *ndp, struct nfsvattr *nvap, struct ucred *cred,
-    struct thread *p)
+    struct thread *p, nfsattrbit_t *attrbitp, NFSACL_T *aclp)
 {
 	int error = 0;
 	__enum_uint8(vtype) vtyp;
@@ -1371,6 +1371,14 @@ nfsvno_mknod(struct nameidata *ndp, struct nfsvattr *nvap, struct ucred *cred,
 	if (vtyp == VSOCK) {
 		error = VOP_CREATE(ndp->ni_dvp, &ndp->ni_vp,
 		    &ndp->ni_cnd, &nvap->na_vattr);
+		if (error == 0) {
+			error = nfsrv_createaclperm(ndp->ni_dvp, ndp->ni_vp,
+			    &ndp->ni_cnd, attrbitp, aclp, cred, p);
+			if (error != 0) {
+				vput(ndp->ni_vp);
+				ndp->ni_vp = NULL;
+			}
+		}
 		VOP_VPUT_PAIR(ndp->ni_dvp, error == 0 ? &ndp->ni_vp : NULL,
 		    false);
 		nfsvno_relpathbuf(ndp);
@@ -1383,6 +1391,14 @@ nfsvno_mknod(struct nameidata *ndp, struct nfsvattr *nvap, struct ucred *cred,
 		}
 		error = VOP_MKNOD(ndp->ni_dvp, &ndp->ni_vp,
 		    &ndp->ni_cnd, &nvap->na_vattr);
+		if (error == 0) {
+			error = nfsrv_createaclperm(ndp->ni_dvp, ndp->ni_vp,
+			    &ndp->ni_cnd, attrbitp, aclp, cred, p);
+			if (error != 0) {
+				vput(ndp->ni_vp);
+				ndp->ni_vp = NULL;
+			}
+		}
 		VOP_VPUT_PAIR(ndp->ni_dvp, error == 0 ? &ndp->ni_vp : NULL,
 		    false);
 		nfsvno_relpathbuf(ndp);
@@ -1441,7 +1457,7 @@ out:
 int
 nfsvno_symlink(struct nameidata *ndp, struct nfsvattr *nvap, char *pathcp,
     int pathlen, int not_v2, uid_t saved_uid, struct ucred *cred, struct thread *p,
-    struct nfsexstuff *exp)
+    struct nfsexstuff *exp, nfsattrbit_t *attrbitp, NFSACL_T *aclp)
 {
 	int error = 0;
 
@@ -1458,13 +1474,22 @@ nfsvno_symlink(struct nameidata *ndp, struct nfsvattr *nvap, char *pathcp,
 
 	error = VOP_SYMLINK(ndp->ni_dvp, &ndp->ni_vp, &ndp->ni_cnd,
 	    &nvap->na_vattr, pathcp);
+	if (error == 0) {
+		error = nfsrv_createaclperm(ndp->ni_dvp, ndp->ni_vp,
+		    &ndp->ni_cnd, attrbitp, aclp, cred, p);
+		if (error != 0) {
+			vput(ndp->ni_vp);
+			ndp->ni_vp = NULL;
+		}
+	}
 	/*
 	 * Although FreeBSD still had the lookup code in
 	 * it for 7/current, there doesn't seem to be any
 	 * point, since VOP_SYMLINK() returns the ni_vp.
 	 * Just vput it for v2.
 	 */
-	VOP_VPUT_PAIR(ndp->ni_dvp, &ndp->ni_vp, !not_v2 && error == 0);
+	VOP_VPUT_PAIR(ndp->ni_dvp, error == 0 ? &ndp->ni_vp : NULL,
+	    !not_v2 && error == 0);
 	nfsvno_relpathbuf(ndp);
 
 out:

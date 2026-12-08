@@ -725,12 +725,13 @@ int nfsvno_createsub(struct nfsrv_descript *, struct nameidata *,
     vnode_t *, struct nfsvattr *, int *, int32_t *, NFSDEV_T,
     struct nfsexstuff *);
 int nfsvno_mknod(struct nameidata *, struct nfsvattr *, struct ucred *,
-    NFSPROC_T *);
+    NFSPROC_T *, nfsattrbit_t *, NFSACL_T *);
 int nfsvno_mkdir(struct nameidata *,
     struct nfsvattr *, uid_t, struct ucred *, NFSPROC_T *,
     struct nfsexstuff *, nfsattrbit_t *, NFSACL_T *);
 int nfsvno_symlink(struct nameidata *, struct nfsvattr *, char *, int, int,
-    uid_t, struct ucred *, NFSPROC_T *, struct nfsexstuff *);
+    uid_t, struct ucred *, NFSPROC_T *, struct nfsexstuff *, nfsattrbit_t *,
+    NFSACL_T *);
 int nfsvno_getsymlink(struct nfsrv_descript *, struct nfsvattr *,
     NFSPROC_T *, char **, int *);
 int nfsvno_removesub(struct nameidata *, bool, struct nfsrv_descript *,
