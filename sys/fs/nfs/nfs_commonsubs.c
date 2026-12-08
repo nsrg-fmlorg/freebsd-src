@@ -1683,7 +1683,7 @@ nfsv4_loadattr(struct nfsrv_descript *nd, vnode_t vp,
 			if (compare) {
 			  if (!(*retcmpp)) {
 			    if (nfsrv_useacl && nfs_supportsnfsv4acls(vp)) {
-				NFSACL_T *naclp;
+				NFSACL_T *naclp, *vaclp;
 
 				naclp = acl_alloc(M_WAITOK);
 				error = nfsrv_dissectacl(nd, naclp, true, false,
@@ -1692,9 +1692,27 @@ nfsv4_loadattr(struct nfsrv_descript *nd, vnode_t vp,
 				    acl_free(naclp);
 				    goto nfsmout;
 				}
-				if (aceerr || aclp == NULL ||
-				    nfsrv_compareacl(aclp, naclp))
+				/*
+				 * VERIFY hands no ACL in: compare with the one
+				 * GETATTR would return, of the type of the
+				 * attribute (vp is locked by nfsrvd_verify()).
+				 * One that cannot be read is not the same.
+				 */
+				vaclp = aclp;
+				if (vaclp == NULL && vp != NULL) {
+				    vaclp = acl_alloc(M_WAITOK);
+				    if (VOP_GETACL(vp, bitpos == NFSATTRBIT_XDACL ?
+					ACL_TYPE_NFS4X : ACL_TYPE_NFS4, vaclp, cred,
+					p) != 0) {
+					acl_free(vaclp);
+					vaclp = NULL;
+				    }
+				}
+				if (aceerr || vaclp == NULL ||
+				    nfsrv_compareacl(vaclp, naclp))
 				    *retcmpp = NFSERR_NOTSAME;
+				if (vaclp != NULL && vaclp != aclp)
+				    acl_free(vaclp);
 				acl_free(naclp);
 			    } else {
 				error = nfsrv_dissectacl(nd, NULL, true, false,
