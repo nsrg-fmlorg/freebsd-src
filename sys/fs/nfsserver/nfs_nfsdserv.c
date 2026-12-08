@@ -1672,7 +1672,8 @@ nfsrvd_mknod(struct nfsrv_descript *nd, __unused int isdgram,
 	/* For NFSv4, set na_flags via nfsrv_fixattr(). */
 	setflags = nva.na_flags;
 	nva.na_flags = VNOVAL;
-	nd->nd_repstat = nfsvno_mknod(&named, &nva, nd->nd_cred, p);
+	nd->nd_repstat = nfsvno_mknod(&named, &nva, nd->nd_cred, p,
+	    &attrbits, aclp);
 	if (!nd->nd_repstat) {
 		vp = named.ni_vp;
 		nva.na_flags = setflags;
@@ -2188,7 +2189,8 @@ nfsrvd_symlinksub(struct nfsrv_descript *nd, struct nameidata *ndp,
 	setflags = nvap->na_flags;
 	nvap->na_flags = (u_long)VNOVAL;
 	nd->nd_repstat = nfsvno_symlink(ndp, nvap, pathcp, pathlen,
-	    !(nd->nd_flag & ND_NFSV2), nd->nd_saveduid, nd->nd_cred, p, exp);
+	    !(nd->nd_flag & ND_NFSV2), nd->nd_saveduid, nd->nd_cred, p, exp,
+	    attrbitp, aclp);
 	if (!nd->nd_repstat && !(nd->nd_flag & ND_NFSV2)) {
 		nvap->na_flags = setflags;
 		nfsrv_fixattr(nd, ndp->ni_vp, nvap, aclp, NULL, p, attrbitp,
