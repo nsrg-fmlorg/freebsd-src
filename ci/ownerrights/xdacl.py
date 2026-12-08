@@ -240,13 +240,11 @@ def old_mouths(d, a, b):
                 continue
             # 6. VERIFY and NVERIFY of what the attribute shows
             store(fh, S)
-            # This server's VERIFY has never compared an ACL: it hands
-            # nfsv4_loadattr() none, so any ACL is NOT_SAME.
             fa = {attr: val(attr, vis)}
             t('%s: VERIFY of what it shows' % w,
-              root.compound([op.putfh(fh), op.verify(fa)]).status, NFS4ERR_NOT_SAME)
+              root.compound([op.putfh(fh), op.verify(fa)]).status, NFS4_OK)
             t('%s: NVERIFY of what it shows' % w,
-              root.compound([op.putfh(fh), op.nverify(fa)]).status, NFS4_OK)
+              root.compound([op.putfh(fh), op.nverify(fa)]).status, NFS4ERR_SAME)
             if not b:
                 fa = {attr: val(attr, S)}
                 t('%s: VERIFY of the whole ACL' % w,
@@ -295,12 +293,14 @@ def new_mouth(d, a, b):
         t('xdacl: aclflag4 given ACL4_AUTO_INHERIT, read back',
           put(root, fh, XDACL, S, ACL4_AUTO_INHERIT) or flags(fh), 0)
         put(root, fh, XDACL, S, 0)
-        # As the acl: this server's VERIFY compares no ACL.
         fa = {XDACL: nfsacl41(0, S)}
         t('xdacl: VERIFY of the whole ACL',
-          root.compound([op.putfh(fh), op.verify(fa)]).status, NFS4ERR_NOT_SAME)
+          root.compound([op.putfh(fh), op.verify(fa)]).status, NFS4_OK)
         t('xdacl: NVERIFY of the whole ACL',
-          root.compound([op.putfh(fh), op.nverify(fa)]).status, NFS4_OK)
+          root.compound([op.putfh(fh), op.nverify(fa)]).status, NFS4ERR_SAME)
+        fa = {XDACL: nfsacl41(0, [A, B, C])}
+        t('xdacl: VERIFY of the ACL without OWNER_RIGHTS@',
+          root.compound([op.putfh(fh), op.verify(fa)]).status, NFS4ERR_NOT_SAME)
         t('xdacl: an AUDIT ACE', put(root, fh, XDACL,
           [ace(b'OWNER@', ACE4_READ_DATA, ACE4_SUCCESSFUL_ACCESS_ACE_FLAG,
            ACE4_SYSTEM_AUDIT_ACE_TYPE)]), [NFS4ERR_ATTRNOTSUPP, NFS4ERR_INVAL])
