@@ -2327,7 +2327,7 @@ nfsrvd_mkdirsub(struct nfsrv_descript *nd, struct nameidata *ndp,
 	nvap->na_flags = (u_long)VNOVAL;
 	NFSVNO_SETATTRVAL(nvap, type, VDIR);
 	nd->nd_repstat = nfsvno_mkdir(ndp, nvap, nd->nd_saveduid,
-	    nd->nd_cred, p, exp, attrbitp);
+	    nd->nd_cred, p, exp, attrbitp, aclp);
 	if (!nd->nd_repstat) {
 		vp = ndp->ni_vp;
 		nvap->na_flags = setflags;

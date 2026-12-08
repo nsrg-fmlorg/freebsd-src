@@ -1403,7 +1403,7 @@ out:
 int
 nfsvno_mkdir(struct nameidata *ndp, struct nfsvattr *nvap, uid_t saved_uid,
     struct ucred *cred, struct thread *p, struct nfsexstuff *exp,
-    nfsattrbit_t *attrbitp)
+    nfsattrbit_t *attrbitp, NFSACL_T *aclp)
 {
 	int error = 0;
 
@@ -1421,7 +1421,7 @@ nfsvno_mkdir(struct nameidata *ndp, struct nfsvattr *nvap, uid_t saved_uid,
 	    &nvap->na_vattr);
 	if (error == 0) {
 		error = nfsrv_createaclperm(ndp->ni_dvp, ndp->ni_vp,
-		    &ndp->ni_cnd, attrbitp, cred, p);
+		    &ndp->ni_cnd, attrbitp, aclp, cred, p);
 		if (error != 0) {
 			vput(ndp->ni_vp);
 			ndp->ni_vp = NULL;
@@ -2041,7 +2041,7 @@ nfsvno_open(struct nfsrv_descript *nd, struct nameidata *ndp,
 			if (nd->nd_repstat == 0) {
 				nd->nd_repstat = nfsrv_createaclperm(
 				    ndp->ni_dvp, ndp->ni_vp, &ndp->ni_cnd,
-				    attrbitp, cred, p);
+				    attrbitp, aclp, cred, p);
 				if (nd->nd_repstat != 0) {
 					vput(ndp->ni_vp);
 					ndp->ni_vp = NULL;
@@ -7026,25 +7026,30 @@ out:
 /*
  * See nfsrv_create_acl_asgiven.  The object vp has just been made in dvp
  * by the name in cnp, both locked; it holds what it inherited.  If the
- * create gives an ACL and the creator may not set one on the object (no
- * WRITE_ACL: with OWNER_RIGHTS@ inherited the owner holds none unless an
- * ACE names it), remove the object again and return NFSERR_PERM, RFC 8881
- * 18.4.3 and 18.16.3.  Root, and whoever an ACE gives WRITE_ACL, may set
- * the ACL just after the create anyway, and pass.
+ * create gives an ACL, set it now with the creator's credentials; if that
+ * is refused (no WRITE_ACL: with OWNER_RIGHTS@ inherited the owner holds
+ * none unless an ACE names it), remove the object again and return
+ * NFSERR_PERM, RFC 8881 18.4.3 and 18.16.3.  Root, and whoever an ACE
+ * gives WRITE_ACL, could set the ACL just after the create anyway, and
+ * pass.  The ACL is set rather than VOP_ACCESSX(VWRITE_ACL) asked: ZFS
+ * answers the latter from the mode alone, which lets the owner through.
+ * nfsrv_fixattr() sets the same ACL again afterwards.
  */
 int
 nfsrv_createaclperm(struct vnode *dvp, struct vnode *vp,
-    struct componentname *cnp, nfsattrbit_t *attrbitp, struct ucred *cred,
-    struct thread *p)
+    struct componentname *cnp, nfsattrbit_t *attrbitp, NFSACL_T *aclp,
+    struct ucred *cred, struct thread *p)
 {
 	int error;
 
 	if (nfsrv_create_acl_asgiven != 0 || nfsrv_useacl == 0 ||
-	    attrbitp == NULL ||
+	    attrbitp == NULL || aclp == NULL || aclp->acl_cnt == 0 ||
 	    (!NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
 	     !NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL)))
 		return (0);
-	if (VOP_ACCESSX(vp, VWRITE_ACL, cred, p) == 0)
+	error = VOP_SETACL(vp, NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL) ?
+	    ACL_TYPE_NFS4X : ACL_TYPE_NFS4, aclp, cred, p);
+	if (error != EPERM && error != EACCES)
 		return (0);
 	if (vp->v_type == VDIR)
 		error = VOP_RMDIR(dvp, vp, cnp);
