@@ -439,7 +439,7 @@ int nfsrv_atroot(vnode_t, uint64_t *);
 int nfs_supportsnfsv4acls(vnode_t);
 int nfs_supportsxdacl(vnode_t);
 int nfsrv_createaclperm(vnode_t, vnode_t, struct componentname *,
-    nfsattrbit_t *, struct ucred *, NFSPROC_T *);
+    nfsattrbit_t *, NFSACL_T *, struct ucred *, NFSPROC_T *);
 extern int nfsrv_create_acl_asgiven;
 extern int nfsrv_xdacl;
 int nfs_supportsposixacls(struct vnode *);
@@ -728,7 +728,7 @@ int nfsvno_mknod(struct nameidata *, struct nfsvattr *, struct ucred *,
     NFSPROC_T *);
 int nfsvno_mkdir(struct nameidata *,
     struct nfsvattr *, uid_t, struct ucred *, NFSPROC_T *,
-    struct nfsexstuff *, nfsattrbit_t *);
+    struct nfsexstuff *, nfsattrbit_t *, NFSACL_T *);
 int nfsvno_symlink(struct nameidata *, struct nfsvattr *, char *, int, int,
     uid_t, struct ucred *, NFSPROC_T *, struct nfsexstuff *);
 int nfsvno_getsymlink(struct nfsrv_descript *, struct nfsvattr *,
