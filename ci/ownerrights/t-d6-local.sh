@@ -6,24 +6,33 @@
 . /var/tmp/or/ci/lib.sh
 built
 proof
-sysctl vfs.zfs.acl_draft_masks vfs.zfs.acl_delete_svtxold vfs.zfs.acl_draft_mode
+sysctl vfs.zfs.acl_trivial_old vfs.zfs.acl_delete_old vfs.zfs.acl_mode_old
 zfs create -o aclmode=passthrough -o aclinherit=passthrough tank/d6l
 D=/tank/d6l
 chmod 777 $D
 
 echo; echo "### 6.3 a chmod, and getfacl"
-for m in 1 0; do
-	sysctl vfs.zfs.acl_draft_masks=$m
+for m in 0 1; do
+	sysctl vfs.zfs.acl_trivial_old=$m
 	rm -f $D/m; echo x > $D/m; chmod 644 $D/m
 	getfacl -q $D/m | sed 's/^/    /'
 	ls -l $D/m | cut -c1-11
 done
-sysctl vfs.zfs.acl_draft_masks=1
+sysctl vfs.zfs.acl_trivial_old=0
+
+echo; echo "### 10.5 the mode read back after chmod, by each computation"
+for old in 0 1; do
+	sysctl vfs.zfs.acl_mode_old=$old
+	for m in 754 457 640 407 070 1777; do
+		chmod $m $D/m; printf ' %s->%s' $m $(stat -f %Lp $D/m)
+	done; echo
+done
+sysctl vfs.zfs.acl_mode_old=0
 
 echo; echo "### 8.3.20 deletion"
 mkdir -p $D/ro $D/rw; chmod 755 $D/ro; chmod 777 $D/rw
 for old in 0 1; do
-	sysctl vfs.zfs.acl_delete_svtxold=$old
+	sysctl vfs.zfs.acl_delete_old=$old
 	echo x > $D/ro/a; setfacl -m everyone@:d::allow $D/ro/a
 	as m2 "rm -f $D/ro/a"
 	echo x > $D/rw/b; setfacl -m u:m2:d::deny $D/rw/b
@@ -35,7 +44,7 @@ for old in 0 1; do
 	ls $D/ro $D/rw $D/st | tr '\n' ' '; echo
 	rm -f $D/ro/a $D/rw/b $D/rw/c $D/st/d
 done
-sysctl vfs.zfs.acl_delete_svtxold=0
+sysctl vfs.zfs.acl_delete_old=0
 
 echo; echo "### 8.3.8 extended attributes (the user namespace)"
 echo x > $D/x; chmod 666 $D/x
