@@ -179,6 +179,35 @@ SYSCTL_NODE(_vfs, OID_AUTO, nfsd, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
 SYSCTL_INT(_vfs_nfsd, OID_AUTO, xdacl, CTLFLAG_RW, &nfsrv_xdacl, 0,
     "Serve the xdacl attribute, with the ACL entries the acl leaves out");
 /*
+ * ACL_Choice (draft-ietf-nfsv4-acls-update-06 5.9), and with it the errors
+ * of 5.3, from NFSv4.1 on when set.  Off by default: the attribute and
+ * its number are of a draft.  Its number may be any in the third word of
+ * the bitmap that the server does not otherwise know.
+ */
+SYSCTL_INT(_vfs_nfsd, OID_AUTO, acl_choice, CTLFLAG_RW, &nfsrv_aclchoice, 0,
+    "Serve the ACL_Choice attribute of draft-ietf-nfsv4-acls-update");
+
+static int
+sysctl_aclchoice_attr(SYSCTL_HANDLER_ARGS)
+{
+	nfsattrbit_t known;
+	int error, n;
+
+	n = nfsrv_aclchoice_attr;
+	error = sysctl_handle_int(oidp, &n, 0, req);
+	if (error != 0 || req->newptr == NULL)
+		return (error);
+	known.bits[2] = NFSATTRBIT_SUPP2 | NFSATTRBIT_SUPPSETONLY2 |
+	    NFSATTRBM_XDACL | NFSATTRBM_SECLABEL;
+	if (n < 64 || n >= 64 + 32 || (known.bits[2] & (1U << (n - 64))) != 0)
+		return (EINVAL);
+	nfsrv_aclchoice_attr = n;
+	return (0);
+}
+SYSCTL_PROC(_vfs_nfsd, OID_AUTO, acl_choice_attr,
+    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0,
+    sysctl_aclchoice_attr, "I", "The number of the ACL_Choice attribute");
+/*
  * RFC 8881 6.4.3 items 2 and 3 have an ACL given at creation set on the
  * object, with inheritance a SHOULD NOT.  Where the directory would hand
  * the object an OWNER_RIGHTS@ entry (draft-ietf-nfsv4-acls-update-06
@@ -3324,12 +3353,30 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 		if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
 		    NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL))
 			nd->nd_repstat = NFSERR_ATTRNOTSUPP;
+		/*
+		 * The acl with the dacl or the sacl, RFC 8881 6.4.1 and
+		 * draft-ietf-nfsv4-acls-update-06 10.6 (L8855); the xdacl is
+		 * one more view of the same ACL.
+		 */
+		if ((NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) ||
+		     NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL)) &&
+		    (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_DACL) ||
+		     NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_SACL)))
+			nd->nd_repstat = NFSERR_ATTRNOTSUPP;
 	}
 	moderet = 0;
 	for (; bitpos < NFSATTRBIT_MAX; bitpos++) {
 	    if (attrsum > attrsize) {
 		error = NFSERR_BADXDR;
 		goto nfsmout;
+	    }
+	    /* Read-only, RFC 8881 5.5 and 15.1.1.4; draft 5.9 (L1720). */
+	    if (NFSISSET_ATTRBIT(attrbitp, bitpos) &&
+		NFSISACLCHOICE_ATTRBIT(nd, bitpos)) {
+		if (!nd->nd_repstat)
+			nd->nd_repstat = NFSERR_INVAL;
+		bitpos = NFSATTRBIT_MAX;
+		break;
 	    }
 	    if (NFSISSET_ATTRBIT(attrbitp, bitpos))
 		switch (bitpos) {
@@ -3349,6 +3396,7 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 			    &aclsize);
 			if (error)
 				goto nfsmout;
+			aceerr = nfsrv_aclsizeerr(nd, vp, aclp, aceerr);
 			if (aceerr && !nd->nd_repstat)
 				nd->nd_repstat = aceerr;
 			/*
@@ -3376,8 +3424,56 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 			    &aclsize);
 			if (error)
 				goto nfsmout;
+			aceerr = nfsrv_aclsizeerr(nd, vp, aclp, aceerr);
 			if (aceerr && !nd->nd_repstat)
 				nd->nd_repstat = aceerr;
+			attrsum += aclsize;
+			break;
+		case NFSATTRBIT_DACL:
+			/* NFSv4.1 on (RFC 8881 5.6); not a number of 4.0. */
+			if ((nd->nd_flag & ND_NFSV41) == 0) {
+				nd->nd_repstat = NFSERR_ATTRNOTSUPP;
+				bitpos = NFSATTRBIT_MAX;
+				break;
+			}
+			/*
+			 * The acl with its na41_flag and ACE4_INHERITED_ACE
+			 * (RFC 8881 6.4.3.2), of the same who values as the
+			 * acl (acl_nfs4_extwho).
+			 */
+			error = nfsrv_dissectdacl(nd, aclp, true, &aceerr,
+			    &aclsize);
+			if (error)
+				goto nfsmout;
+			aceerr = nfsrv_aclsizeerr(nd, vp, aclp, aceerr);
+			if (aceerr && !nd->nd_repstat)
+				nd->nd_repstat = aceerr;
+			if (!nd->nd_repstat && aclp != NULL &&
+			    acl_nfs4_extwho == 0 && acl_nfs4_has_extwho(aclp))
+				nd->nd_repstat = NFSERR_BADOWNER;
+			attrsum += aclsize;
+			break;
+		case NFSATTRBIT_SACL:
+			/* NFSv4.1 on (RFC 8881 5.6); not a number of 4.0. */
+			if ((nd->nd_flag & ND_NFSV41) == 0) {
+				nd->nd_repstat = NFSERR_ATTRNOTSUPP;
+				bitpos = NFSATTRBIT_MAX;
+				break;
+			}
+			/*
+			 * No AUDIT or ALARM ACE is supported, so only an empty
+			 * sacl can be set (draft-ietf-nfsv4-acls-update-06
+			 * 5.11; RFC 8881 6.2.1 has NFS4ERR_ATTRNOTSUPP for
+			 * what cannot be stored).
+			 */
+			NFSM_DISSECT(tl, u_int32_t *, NFSX_UNSIGNED);
+			attrsum += NFSX_UNSIGNED;
+			error = nfsrv_dissectacl(nd, NULL, true, false, &aceerr,
+			    &aclsize);
+			if (error)
+				goto nfsmout;
+			if (aclsize != NFSX_UNSIGNED && !nd->nd_repstat)
+				nd->nd_repstat = NFSERR_ATTRNOTSUPP;
 			attrsum += aclsize;
 			break;
 		case NFSATTRBIT_ARCHIVE:
@@ -7004,6 +7100,50 @@ nfsrv_pnfsstatfs(struct statfs *sf, struct mount *mp)
 }
 
 /*
+ * The error for an ACL of a SETATTR or a create that is too large: with
+ * ACL_Choice served, NFS4ERR_ACLST_TOOBIG of draft-ietf-nfsv4-acls-update-06
+ * 5.3 (L1677) for one that nfsrv_setacl() can never store, as no ACL of
+ * that many ACEs fits; otherwise NFS4ERR_ATTRNOTSUPP, as before.  The
+ * limit is the same for every ACL, so there is no ACLST_POORFIT or
+ * ACLST_NOFIT (asl_limguar is asl_limrout, nfsrv_aclchoicewords()).
+ */
+int
+nfsrv_aclsizeerr(struct nfsrv_descript *nd, struct vnode *vp,
+    NFSACL_T *aclp, int aceerr)
+{
+	bool active;
+
+	active = vp != NULL && nfsrv_aclchoice_active(nd, vp);
+	if (aceerr == NFSERR_ACLST_TOOBIG)
+		return (active ? aceerr : NFSERR_ATTRNOTSUPP);
+	if (aceerr == 0 && active && aclp != NULL &&
+	    aclp->acl_cnt > (ACL_MAX_ENTRIES - 6) / 2)
+		return (NFSERR_ACLST_TOOBIG);
+	return (aceerr);
+}
+
+/*
+ * Make aclp the ACL that the mode of vp gives, for an ACL attribute of no
+ * ACE (nfsrvd_setattr()).  Its NFSv4.1 flags stay.
+ */
+int
+nfsrv_aclfrommode(struct vnode *vp, NFSACL_T *aclp, struct ucred *cred,
+    struct thread *p)
+{
+	struct vattr va;
+	int error, flags;
+
+	error = VOP_GETATTR(vp, &va, cred);
+	if (error != 0)
+		return (error);
+	flags = ACL_NFS4_FLAGS(aclp);
+	aclp->acl_cnt = 0;
+	acl_nfs4_sync_acl_from_mode(aclp, va.va_mode, va.va_uid);
+	ACL_NFS4_FLAGS(aclp) = flags;
+	return (0);
+}
+
+/*
  * Set an acl.
  */
 int
@@ -7070,6 +7210,7 @@ nfsrv_createaclperm(struct vnode *dvp, struct vnode *vp,
 	if (nfsrv_create_acl_asgiven != 0 || nfsrv_useacl == 0 ||
 	    attrbitp == NULL || aclp == NULL || aclp->acl_cnt == 0 ||
 	    (!NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
+	     !NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_DACL) &&
 	     !NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL)))
 		return (0);
 	error = VOP_SETACL(vp, NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL) ?

@@ -4190,6 +4190,42 @@ zfs_pathconf(vnode_t *vp, int cmd, ulong_t *valp, cred_t *cr,
 		zfs_exit(zfsvfs, FTAG);
 		return (0);
 
+	case _PC_ACL_NFS4_CHOICE:
+		/* What zfs_acl.c does, for the ACL_Choice of the NFS server. */
+		zp = VTOZ(vp);
+		zfsvfs = zp->z_zfsvfs;
+		if ((error = zfs_enter_verify_zp(zfsvfs, zp, FTAG)) != 0)
+			return (error);
+		*valp = 0;
+		if (zfsvfs->z_acl_type == ZFS_ACLTYPE_NFSV4) {
+			*valp = ACL_NFS4C_VALID | (zfs_acl_delete_svtxold ?
+			    ACL_NFS4C_SVTXOLD : ACL_NFS4C_SVTX);
+			if (zfs_acl_draft_masks && !zfs_acl_delete_svtxold)
+				*valp |= ACL_NFS4C_DRAFTMASKS;
+			if (zfs_acl_draft_mode)
+				*valp |= ACL_NFS4C_DRAFTMODE;
+			if (spa_feature_is_enabled(dmu_objset_spa(zfsvfs->z_os),
+			    SPA_FEATURE_ACL_OWNER_RIGHTS))
+				*valp |= ACL_NFS4C_ORIGHTS | ACL_NFS4C_CREATOR;
+			/*
+			 * discard keeps nothing but the mode, the others
+			 * keep inherit-only ACEs (10.7.1 and 6.6, L3740-3790).
+			 */
+			switch (zfsvfs->z_acl_mode) {
+			case ZFS_ACL_DISCARD:
+				*valp |= ACL_NFS4C_SMJUST3;
+				break;
+			case ZFS_ACL_FULL:
+				*valp |= ACL_NFS4C_SMFULL;
+				break;
+			default:
+				*valp |= ACL_NFS4C_SMOLD;
+				break;
+			}
+		}
+		zfs_exit(zfsvfs, FTAG);
+		return (0);
+
 	case _PC_ACL_PATH_MAX:
 		*valp = ACL_MAX_ENTRIES;
 		return (0);
@@ -4842,6 +4878,12 @@ zfs_freebsd_access(struct vop_access_args *ap)
 
 	/*
 	 * ZFS itself only knowns about VREAD, VWRITE, VEXEC and VAPPEND,
+	 * VAPPEND by V_APPEND: VWRITE|VAPPEND is a write that only appends
+	 * (vn_open() with O_APPEND, the NFS server), which ACE_APPEND_DATA
+	 * allows without ACE_WRITE_DATA (zfs_zaccess_append();
+	 * draft-ietf-nfsv4-acls-update-06 8.3.6).  Without the flag it
+	 * took ACE_WRITE_DATA, and an ACL that grants only appending
+	 * granted nothing.
 	 */
 	accmode = ap->a_accmode & (VREAD|VWRITE|VEXEC|VAPPEND);
 	if (accmode != 0) {
@@ -4852,7 +4894,8 @@ zfs_freebsd_access(struct vop_access_args *ap)
 			    ap->a_cred);
 		else
 #endif
-			error = zfs_access(zp, accmode, 0, ap->a_cred);
+			error = zfs_access(zp, accmode,
+			    (accmode & VAPPEND) ? V_APPEND : 0, ap->a_cred);
 	}
 
 	/*
@@ -6077,6 +6120,38 @@ zfs_getextattr_impl(struct vop_getextattr_args *ap, boolean_t compat)
 }
 
 /*
+ * ACE4_READ_EXT_ATTRS and ACE4_WRITE_EXT_ATTRS (draft-ietf-nfsv4-acls-update-06
+ * 8.3.6 and 8.3.8) decide who reads and writes the user namespace, which is
+ * where the NFSv4.2 xattrs are, of an object whose ACL names the bit.  An
+ * ACL that does not name it is from before it, and keeps the check that
+ * the read or write permission of the object decides; so does the system
+ * namespace, which takes privilege.
+ */
+static int
+zfs_extattr_check_cred(vnode_t *vp, int attrnamespace, cred_t *cr,
+    struct thread *td, accmode_t accmode)
+{
+	znode_t *zp = VTOZ(vp);
+	zfsvfs_t *zfsvfs = ZTOZSB(zp);
+	uint32_t mask;
+	int error;
+
+	if (attrnamespace == EXTATTR_NAMESPACE_USER) {
+		mask = (accmode == VREAD) ? ACE_READ_EXT_ATTRS :
+		    ACE_WRITE_EXT_ATTRS;
+		if ((error = zfs_enter_verify_zp(zfsvfs, zp, FTAG)) != 0)
+			return (error);
+		if (zfs_acl_has_mask(zp, mask)) {
+			error = zfs_zaccess(zp, mask, 0, B_FALSE, cr, NULL);
+			zfs_exit(zfsvfs, FTAG);
+			return (error);
+		}
+		zfs_exit(zfsvfs, FTAG);
+	}
+	return (extattr_check_cred(vp, attrnamespace, cr, td, accmode));
+}
+
+/*
  * Vnode operation to retrieve a named extended attribute.
  */
 static int
@@ -6092,7 +6167,7 @@ zfs_getextattr(struct vop_getextattr_args *ap)
 	if (!(zfsvfs->z_flags & ZSB_XATTR))
 		return (SET_ERROR(EOPNOTSUPP));
 
-	error = extattr_check_cred(ap->a_vp, ap->a_attrnamespace,
+	error = zfs_extattr_check_cred(ap->a_vp, ap->a_attrnamespace,
 	    ap->a_cred, ap->a_td, VREAD);
 	if (error != 0)
 		return (SET_ERROR(error));
@@ -6233,7 +6308,7 @@ zfs_deleteextattr(struct vop_deleteextattr_args *ap)
 	if (!(zfsvfs->z_flags & ZSB_XATTR))
 		return (SET_ERROR(EOPNOTSUPP));
 
-	error = extattr_check_cred(ap->a_vp, ap->a_attrnamespace,
+	error = zfs_extattr_check_cred(ap->a_vp, ap->a_attrnamespace,
 	    ap->a_cred, ap->a_td, VWRITE);
 	if (error != 0)
 		return (SET_ERROR(error));
@@ -6421,7 +6496,7 @@ zfs_setextattr(struct vop_setextattr_args *ap)
 	if (!(zfsvfs->z_flags & ZSB_XATTR))
 		return (SET_ERROR(EOPNOTSUPP));
 
-	error = extattr_check_cred(ap->a_vp, ap->a_attrnamespace,
+	error = zfs_extattr_check_cred(ap->a_vp, ap->a_attrnamespace,
 	    ap->a_cred, ap->a_td, VWRITE);
 	if (error != 0)
 		return (SET_ERROR(error));
@@ -6629,7 +6704,7 @@ zfs_listextattr(struct vop_listextattr_args *ap)
 	if (!(zfsvfs->z_flags & ZSB_XATTR))
 		return (SET_ERROR(EOPNOTSUPP));
 
-	error = extattr_check_cred(ap->a_vp, ap->a_attrnamespace,
+	error = zfs_extattr_check_cred(ap->a_vp, ap->a_attrnamespace,
 	    ap->a_cred, ap->a_td, VREAD);
 	if (error != 0)
 		return (SET_ERROR(error));
@@ -6668,7 +6743,7 @@ zfs_freebsd_getacl(struct vop_getacl_args *ap)
 	if (ap->a_type != ACL_TYPE_NFS4 && ap->a_type != ACL_TYPE_NFS4X)
 		return (EINVAL);
 
-	vsecattr.vsa_mask = VSA_ACE | VSA_ACECNT;
+	vsecattr.vsa_mask = VSA_ACE | VSA_ACECNT | VSA_ACE_ACLFLAGS;
 	if ((error = zfs_getsecattr(VTOZ(ap->a_vp),
 	    &vsecattr, 0, ap->a_cred)))
 		return (error);
@@ -6677,6 +6752,10 @@ zfs_freebsd_getacl(struct vop_getacl_args *ap)
 	    vsecattr.vsa_aclcnt);
 	if (vsecattr.vsa_aclentp != NULL)
 		kmem_free(vsecattr.vsa_aclentp, vsecattr.vsa_aclentsz);
+	/* ACL_AUTO_INHERIT and the others are those of RFC 8881 6.4.3.2. */
+	if (error == 0)
+		ACL_NFS4_FLAGS(ap->a_aclp) = ACL_NFS4F_VALID |
+		    (vsecattr.vsa_aclflags & ACL_NFS4F_BITS);
 
 	/* See acl_nfs4_extwho in sys/kern/subr_acl_nfs4.c. */
 	if (error == 0 && ap->a_type == ACL_TYPE_NFS4 && !acl_nfs4_extwho)
@@ -6792,6 +6871,24 @@ zfs_freebsd_setacl(struct vop_setacl_args *ap)
 	vsecattr.vsa_aclentsz = aclbsize;
 
 	aces_from_acl(vsecattr.vsa_aclentp, &vsecattr.vsa_aclcnt, ap->a_aclp);
+	/*
+	 * The flags of the ACL, ACL_NFS4_FLAGS in sys/acl.h, when the caller
+	 * gave them.  When not, an ACL is set all the same, so it is no
+	 * longer one this file system chose: ACL4_DEFAULTED goes (RFC 8881
+	 * 6.4.3.2), and the other two stay as they were.
+	 */
+	vsecattr.vsa_mask |= VSA_ACE_ACLFLAGS;
+	if (ACL_NFS4_FLAGS(ap->a_aclp) & ACL_NFS4F_VALID) {
+		vsecattr.vsa_aclflags = ACL_NFS4_FLAGS(ap->a_aclp) &
+		    ACL_NFS4F_BITS;
+	} else {
+		vsecattr.vsa_aclflags = 0;
+		if ((VTOZ(ap->a_vp)->z_pflags & ZFS_ACL_PROTECTED) ||
+		    (ACL_NFS4_FLAGS(ap->a_aclp) & ACL_NFS4F_ACLATTR))
+			vsecattr.vsa_aclflags |= ACL_PROTECTED;
+		if (VTOZ(ap->a_vp)->z_pflags & ZFS_ACL_AUTO_INHERIT)
+			vsecattr.vsa_aclflags |= ACL_AUTO_INHERIT;
+	}
 	error = zfs_setsecattr(VTOZ(ap->a_vp), &vsecattr, 0, ap->a_cred);
 	kmem_free(aaclp, aclbsize);
 	if (error == 0 && kept)
