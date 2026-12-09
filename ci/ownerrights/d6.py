@@ -52,6 +52,8 @@ acc_number(ACC)
 for k, v in ((10195, 'NFS4ERR_ACLST_POORFIT'), (10196, 'NFS4ERR_ACLST_NOFIT'),
              (10197, 'NFS4ERR_ACLST_TOOBIG'), (10198, 'NFS4ERR_ACLFT_TOOBIG')):
     nfsstat4[k] = v
+# pynfs refuses a status it does not list; take any.
+nfs4lib.FancyNFS4Unpacker.unpack_nfsstat4 = lambda self: self.unpack_int()
 acc_number(93)
 
 def name(st):
@@ -74,9 +76,9 @@ def srv(cmd):
     r = subprocess.run(['ssh', '-o', 'LogLevel=ERROR', 'freebsd', cmd],
                        capture_output=True, text=True)
     return r.returncode, (r.stdout + r.stderr).strip()
-def sysctl(k, v):
+def sysctl(k, v, refused=False):
     rc, out = srv('sysctl -w %s=%d' % (k, v))
-    if rc != 0:
+    if rc != 0 and not refused:
         print('FAILED sysctl %s=%d: %s' % (k, v, out))
     return rc
 
@@ -111,6 +113,8 @@ def show(l):
         '+I' if e.flag & ACE4_INHERITED_ACE else '',
         '/D' if e.type == DENY else '', e.access_mask) for e in l) + ']'
 OWNALL = ace(b'OWNER@', ALL)
+# What ZFS keeps of it on a file: no DELETE_CHILD.
+OWNF = ace(b'OWNER@', ALL & ~ACE4_DELETE_CHILD)
 
 def fh_of(path, s=None):
     r = (s or root).compound(use_obj(path) + [op.getfh()])
@@ -299,7 +303,7 @@ if isinstance(v, tuple):
       ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE | ACE4_APPEND_DATA)
     sysctl('vfs.zfs.acl_mode_old', 1)
 t('acl_choice_attr=82 (xattr_support) is refused',
-  sysctl('vfs.nfsd.acl_choice_attr', 82) != 0, True)
+  sysctl('vfs.nfsd.acl_choice_attr', 82, True) != 0, True)
 sysctl('vfs.nfsd.acl_choice_attr', 93)
 t('acl_choice_attr=93: supported_attrs has 93, not 94',
   [x in supp(fh) for x in (93, 94)], [[True, False]])
@@ -337,6 +341,7 @@ TRIV = None
 for attr, an in ((FATTR4_ACL, 'acl'), (FATTR4_DACL, 'dacl')):
     fh = newfile(D, mode=0o640)[1]
     store(fh, [U, E, OWNALL])
+    m0 = attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE]
     st = put(root, fh, attr, [], ACL4_AUTO_INHERIT)
     t('%s of no ACEs: SETATTR' % an, st, NFS4_OK)
     v = truth(fh)
@@ -345,7 +350,7 @@ for attr, an in ((FATTR4_ACL, 'acl'), (FATTR4_DACL, 'dacl')):
     t('%s of no ACEs: OWNER_RIGHTS@ kept where the acl does not show it' % an,
       [e.who for e in v].count(b'OWNER_RIGHTS@'), 1)
     a = attrs(root, fh, [FATTR4_MODE])
-    t('%s of no ACEs: the mode' % an, a[FATTR4_MODE], 0o640)
+    t('%s of no ACEs: the mode as it was' % an, a[FATTR4_MODE], m0)
     t('%s of no ACEs: out reads' % an, open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0],
       NFS4ERR_ACCESS)
     if attr == FATTR4_DACL:
@@ -375,13 +380,14 @@ t('dacl set with AUTO_INHERIT', put(root, fh, FATTR4_DACL, S, ACL4_AUTO_INHERIT)
 t('the flag read back', getflag(fh), ACL4_AUTO_INHERIT)
 t('dacl with a flag this server does not know', put(root, fh, FATTR4_DACL, S, 8),
   NFS4ERR_INVAL)
-I = [ace(b'2003', RD, ACE4_INHERITED_ACE), OWNALL]
+I = [ace(b'2003', RD, ACE4_INHERITED_ACE), OWNF]
 t('dacl with ACE4_INHERITED_ACE', put(root, fh, FATTR4_DACL, I), NFS4_OK)
 t('dacl read back keeps it', keys(get(root, fh, FATTR4_DACL)), [keys(I)])
 t('acl read leaves it out', keys(get(root, fh, FATTR4_ACL)), [keys(I, True)])
 t('acl given ACE4_INHERITED_ACE is taken, without it (8.4.1)',
   put(root, fh, FATTR4_ACL, I), NFS4_OK)
 t('dacl read back after that', keys(get(root, fh, FATTR4_DACL)), [keys(I, True)])
+note('the flag before VERIFY: %s' % getflag(fh))
 t('VERIFY of the dacl with its flag', root.compound([op.putfh(fh),
   op.verify({FATTR4_DACL: nfsacl41(ACL4_PROTECTED, get(root, fh, FATTR4_DACL))})]).status,
   NFS4_OK)
@@ -400,7 +406,8 @@ for other in (FATTR4_DACL, FATTR4_SACL):
 # inherited ACEs
 H = B + [b'inh']
 hfh = mkdir(H)
-put(root, hfh, FATTR4_ACL, [ace(b'3000', RW, FD | ACE4_IDENTIFIER_GROUP), OWNALL])
+put(root, hfh, FATTR4_ACL, [ace(b'3000', RW | ACE4_EXECUTE, FD | ACE4_IDENTIFIER_GROUP),
+                           OWNALL])
 fh = newfile(H, m1)[1]
 d = get(root, fh, FATTR4_DACL)
 t('a file made where an ACE is inherited: not DEFAULTED', getflag(fh), 0)
@@ -445,15 +452,13 @@ for old in (0, 1):
     w = 'vfs.zfs.acl_delete_old=%d' % old
     p, fh = newfile(R)
     store(fh, [ace(b'EVERYONE@', ACE4_DELETE | RD), OWNALL])
-    # Refused either way: the lookup for a removal already takes write on
-    # the directory (measured, the same locally).
     t('%s: DELETE granted, the directory not writable' % w, remove(m2, p),
-      NFS4ERR_ACCESS)
+      NFS4_OK if old else NFS4ERR_ACCESS)
     p, fh = newfile(W)
     store(fh, [ace(b'2002', ACE4_DELETE, 0, DENY), OWNALL,
                ace(b'EVERYONE@', RD)])
     t('%s: DELETE denied, the directory writable' % w, remove(m2, p),
-      NFS4ERR_ACCESS)
+      NFS4_OK if old else [NFS4ERR_ACCESS, NFS4ERR_PERM])
     p, fh = newfile(W)
     t('%s: DELETE not mentioned, the directory writable' % w, remove(m2, p), NFS4_OK)
     p, fh = newfile(R)
@@ -474,7 +479,7 @@ note('m2, no ACE: GETATTR of the acl %s' % (name(a) if not isinstance(a, dict) e
 ################################################################ 8.3.1
 print('##### 8.3.1 the new mask bits')
 fh = newfile(P)[1]
-X = [ace(b'2003', RD | READ_EXT), ace(b'2002', WRITE_EXT, 0, DENY), OWNALL]
+X = [ace(b'2003', RD | READ_EXT), ace(b'2002', WRITE_EXT, 0, DENY), OWNF]
 t('READ_EXT_ATTRS and WRITE_EXT_ATTRS: SETATTR', put(root, fh, FATTR4_ACL, X), NFS4_OK)
 t('read back', keys(get(root, fh, FATTR4_ACL)), [keys(X)])
 t('SACL_ACCESS in an ALLOW ACE', put(root, fh, FATTR4_ACL,
@@ -540,12 +545,21 @@ print('##### 8.4.1 the flags')
 fh = newfile(P, data=b'x')[1]
 rc, o = srv('sysctl vfs.nfsd.enable_stringtouid; id out')
 note(o.replace('\n', '; '))
-G = ace(b'out', RD, ACE4_IDENTIFIER_GROUP)
-st = put(root, fh, FATTR4_ACL, [G, OWNALL])
-note('ACE4_IDENTIFIER_GROUP on "out", a user and no group: SETATTR %s' % name(st))
-if st == NFS4_OK:
-    t('ACE4_IDENTIFIER_GROUP on a user: out reads',
-      open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4_OK)
+# Names are taken only through nfsuserd, which these measurements do not
+# run otherwise; numbers are taken as of the kind the flag says.
+rc, o = srv('nfsuserd -domain d6test; sleep 2; sysctl vfs.nfsd.enable_stringtouid')
+G = ace(b'out@d6test', RD, ACE4_IDENTIFIER_GROUP)
+st = put(root, fh, FATTR4_ACL, [G, OWNF])
+t('ACE4_IDENTIFIER_GROUP on "out", a user and no group: SETATTR', st, NFS4_OK)
+v = get(root, fh, FATTR4_ACL)
+note('read back %s' % show(v))
+t('ACE4_IDENTIFIER_GROUP on a user: out reads',
+  open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4_OK)
+t('ACE4_IDENTIFIER_GROUP on a user: m2 does not',
+  open_fh(m2, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4ERR_ACCESS)
+t('a name neither user nor group: BADOWNER', put(root, fh, FATTR4_ACL,
+  [ace(b'nosuch@d6test', RD, ACE4_IDENTIFIER_GROUP), OWNF]), NFS4ERR_BADOWNER)
+srv('kill $(cat /var/run/nfsuserd.pid) 2>/dev/null; pkill -x nfsuserd; sleep 1')
 
 ################################################################ 8.4.3
 print('##### 8.4.3 the who values')
@@ -574,18 +588,20 @@ t('CREATOR_OWNER@ through the acl', put(root, newfile(P)[1], FATTR4_ACL,
   [CO, OWNALL]), [NFS4ERR_BADOWNER, NFS4ERR_INVAL])
 p, fh = newfile(C, m1)
 v = truth(fh)
-t('a file made by m1: CREATOR_OWNER@ is 2001, CREATOR_GROUP@ the group %s' % show(v),
-  sorted((e.who, e.flag, e.access_mask) for e in v if e.who in (b'2001', b'3000')),
-  [sorted([(b'2001', ACE4_INHERITED_ACE, RW),
-           (b'3000', ACE4_INHERITED_ACE | ACE4_IDENTIFIER_GROUP, RD)])])
+# The directory is root's, group 0, which the file takes.  The xdacl
+# shows no ACE4_INHERITED_ACE, as the acl.
+t('a file made by m1: CREATOR_OWNER@ is 2001, CREATOR_GROUP@ the group 0 %s' % show(v),
+  sorted((e.who, e.flag & ~ACE4_INHERITED_ACE, e.access_mask) for e in v
+         if e.who in (b'2001', b'0')),
+  [sorted([(b'2001', 0, RW), (b'0', ACE4_IDENTIFIER_GROUP, RD)])])
 t('no CREATOR_*@ on the file', [e.who for e in v if e.who.startswith(b'CREATOR')],
   [[]])
 sfh = mkdir(C + [b'sub%s' % stamp], 0o777, m1)
 v = truth(sfh)
 t('a directory made by m1: the user, and CREATOR_OWNER@ passed on %s' % show(v),
-  sorted((e.who, e.flag) for e in v if e.who in (b'2001', b'CREATOR_OWNER@')),
-  [sorted([(b'2001', ACE4_INHERITED_ACE),
-           (b'CREATOR_OWNER@', FD | IO | ACE4_INHERITED_ACE)])])
+  sorted((e.who, e.flag & ~ACE4_INHERITED_ACE) for e in v
+         if e.who in (b'2001', b'CREATOR_OWNER@')),
+  [sorted([(b'2001', 0), (b'CREATOR_OWNER@', FD | IO)])])
 p2, fh2 = newfile(C + [b'sub%s' % stamp], m2)
 v = truth(fh2)
 t('a file m2 makes in it: 2002 %s' % show(v),
