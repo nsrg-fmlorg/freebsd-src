@@ -27,7 +27,7 @@ for old in 0 1; do
 		chmod $m $D/m; printf ' %s->%s' $m $(stat -f %Lp $D/m)
 	done; echo
 done
-sysctl vfs.zfs.acl_mode_old=0
+sysctl vfs.zfs.acl_mode_old=1
 
 echo; echo "### 8.3.20 deletion"
 mkdir -p $D/ro $D/rw; chmod 755 $D/ro; chmod 777 $D/rw

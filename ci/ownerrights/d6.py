@@ -34,12 +34,12 @@ fails = 0
 
 # ACL_Choice, nfs4acas (5.9.1), with a packer and an unpacker of its own.
 def _unpack_acc(self):
-    bits = self.unpack_array(self.unpack_uint32)
-    items = self.unpack_array(lambda: (self.unpack_uint32(), self.unpack_uint32()))
+    bits = self.unpack_array(self.unpack_uint)
+    items = self.unpack_array(lambda: (self.unpack_uint(), self.unpack_uint()))
     return (bits, items, self.unpack_opaque())
 def _pack_acc(self, v):
-    self.pack_array(v[0], self.pack_uint32)
-    self.pack_array(v[1], lambda i: (self.pack_uint32(i[0]), self.pack_uint32(i[1])))
+    self.pack_array(v[0], self.pack_uint)
+    self.pack_array(v[1], lambda i: (self.pack_uint(i[0]), self.pack_uint(i[1])))
     self.pack_opaque(v[2])
 nfs4lib.FancyNFS4Unpacker.unpack_fattr4_aclchoice = _unpack_acc
 nfs4lib.FancyNFS4Packer.pack_fattr4_aclchoice = _pack_acc
@@ -199,6 +199,26 @@ rc, o = srv('sysctl vfs.nfsd.acl_choice vfs.nfsd.acl_choice_attr '
             'vfs.zfs.acl_trivial_old vfs.zfs.acl_delete_old '
             'vfs.zfs.acl_mode_old; zpool get -H feature@acl_owner_rights tank')
 print(o)
+
+# Each section, from a line of #s to the next, runs on its own: one that
+# breaks is counted, and the rest still run.  The sections are read from
+# this file and run from here on; the end of the file is never reached.
+import traceback
+MARK = '#' * 64
+_src = open(__file__).read()
+_src = _src[_src.index('\n' + MARK + ' ACL_Choice') + 1:_src.rindex('\n' + MARK + ' end')]
+for _sec in _src.split('\n' + MARK)[0:]:
+    try:
+        exec(_sec if _sec.startswith(MARK) else MARK + _sec, globals())
+    except Exception:
+        traceback.print_exc()
+        sys.stdout.flush()
+        print('FAILED the section %s broke' % _sec.splitlines()[0].strip('# '))
+        fails += 1
+sysctl('vfs.nfsd.acl_choice', 0)
+srv('%s set aclmode=%s %s' % (ZFS, MODE0, DS))
+print('unexpected: %d' % fails)
+sys.exit(0)
 
 ################################################################ ACL_Choice
 print('##### 5.9 ACL_Choice')
@@ -630,6 +650,5 @@ for old in (0, 1):
       '%o' % (attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE] & 0o777), '600')
 sysctl('vfs.zfs.acl_mode_old', 1)
 
-sysctl('vfs.nfsd.acl_choice', 0)
-srv('%s set aclmode=%s %s' % (ZFS, MODE0, DS))
-print('unexpected: %d' % fails)
+
+################################################################ end
