@@ -68,6 +68,9 @@ int nfscl_ticks;
 int nfsrv_useacl = 1;
 /* vfs.nfsd.xdacl: serve the xdacl attribute; see nfsproto.h. */
 int nfsrv_xdacl = 0;
+/* vfs.nfsd.acl_choice and its number; see NFSATTRBM_ACLCHOICE in nfs.h. */
+int nfsrv_aclchoice = 0;
+int nfsrv_aclchoice_attr = NFSATTRBIT_ACLCHOICE_DEFAULT;
 struct nfsreqhead nfsd_reqq;
 int nfsrv_lease = NFSRV_LEASE;
 int ncl_mbuf_mlen = MLEN;
@@ -1170,13 +1173,54 @@ int
 nfsrv_dissectacl(struct nfsrv_descript *nd, NFSACL_T *aclp, bool server,
     bool posixacl, int *aclerrp, int *aclsizep)
 {
+
+	return (nfsrv_dissectacl41(nd, aclp, server, posixacl, false, aclerrp,
+	    aclsizep));
+}
+
+/*
+ * The dacl, an nfsacl41 (RFC 8881 6.4.3.2): its na41_flag goes in
+ * ACL_NFS4_FLAGS(aclp), and its ACEs may carry ACE4_INHERITED_ACE.  A flag
+ * this server does not know is NFS4ERR_INVAL: RFC 8881 defines three.
+ */
+int
+nfsrv_dissectdacl(struct nfsrv_descript *nd, NFSACL_T *aclp, bool server,
+    int *aclerrp, int *aclsizep)
+{
+	uint32_t *tl, flag;
+	int error, size;
+
+	NFSM_DISSECT(tl, uint32_t *, NFSX_UNSIGNED);
+	flag = fxdr_unsigned(uint32_t, *tl);
+	error = nfsrv_dissectacl41(nd, aclp, server, false, true, aclerrp,
+	    &size);
+	if (error != 0)
+		goto nfsmout;
+	if (aclp != NULL)
+		ACL_NFS4_FLAGS(aclp) = ACL_NFS4F_VALID |
+		    (flag & NFSV4ACL_ALLFLAGS);
+	if (*aclerrp == 0 && (flag & ~NFSV4ACL_ALLFLAGS) != 0)
+		*aclerrp = NFSERR_INVAL;
+	if (aclsizep != NULL)
+		*aclsizep = size + NFSX_UNSIGNED;
+nfsmout:
+	NFSEXITCODE2(error, nd);
+	return (error);
+}
+
+int
+nfsrv_dissectacl41(struct nfsrv_descript *nd, NFSACL_T *aclp, bool server,
+    bool posixacl, bool dacl, int *aclerrp, int *aclsizep)
+{
 	uint32_t *tl;
 	int i, aclsize;
 	int acecnt, error = 0, aceerr = 0, acesize;
 
 	*aclerrp = 0;
-	if (aclp != NULL)
+	if (aclp != NULL) {
 		aclp->acl_cnt = 0;
+		ACL_NFS4_FLAGS(aclp) = 0;
+	}
 	/*
 	 * Parse out the ace entries and expect them to conform to
 	 * what can be supported by R/W/X bits.
@@ -1192,8 +1236,14 @@ nfsrv_dissectacl(struct nfsrv_descript *nd, NFSACL_T *aclp, bool server,
 		error = NFSERR_BADXDR;
 		goto nfsmout;
 	}
+	/*
+	 * More than struct acl holds can never be stored: for a server,
+	 * NFSERR_ACLST_TOOBIG, which the caller turns back into
+	 * NFSERR_ATTRNOTSUPP where ACL_Choice is not served
+	 * (nfsrv_aclchoice_active()).
+	 */
 	if (acecnt > ACL_MAX_ENTRIES)
-		aceerr = NFSERR_ATTRNOTSUPP;
+		aceerr = server ? NFSERR_ACLST_TOOBIG : NFSERR_ATTRNOTSUPP;
 	if (nfsrv_useacl == 0)
 		aceerr = NFSERR_ATTRNOTSUPP;
 	for (i = 0; i < acecnt; i++) {
@@ -1203,8 +1253,8 @@ nfsrv_dissectacl(struct nfsrv_descript *nd, NFSACL_T *aclp, bool server,
 				    &aclp->acl_entry[i], server, &aceerr,
 				    &acesize);
 			else
-				error = nfsrv_dissectace(nd,
-				    &aclp->acl_entry[i], server, &aceerr,
+				error = nfsrv_dissectace41(nd,
+				    &aclp->acl_entry[i], server, dacl, &aceerr,
 				    &acesize);
 		} else if (posixacl)
 			error = nfsrv_skipace(nd, ACL_TYPE_ACCESS, &acesize);
@@ -1220,6 +1270,224 @@ nfsrv_dissectacl(struct nfsrv_descript *nd, NFSACL_T *aclp, bool server,
 		*aclerrp = aceerr;
 	if (aclsizep != NULL)
 		*aclsizep = aclsize;
+nfsmout:
+	NFSEXITCODE2(error, nd);
+	return (error);
+}
+
+/*
+ * Is ACL_Choice served for vp in this request?  Set, NFSv4.1 on (L3884),
+ * and a file system that answers _PC_ACL_NFS4_CHOICE.  The new errors of
+ * draft-ietf-nfsv4-acls-update-06 5.3 go with it (L1648).  vp is locked.
+ */
+bool
+nfsrv_aclchoice_active(struct nfsrv_descript *nd, vnode_t vp)
+{
+	long v;
+
+	if (nfsrv_aclchoice == 0 || nfsrv_useacl == 0 || vp == NULL ||
+	    (nd->nd_flag & ND_NFSV41) == 0)
+		return (false);
+	if (VOP_PATHCONF(vp, _PC_ACL_NFS4_CHOICE, &v) != 0 ||
+	    (v & ACL_NFS4C_VALID) == 0)
+		return (false);
+	return (true);
+}
+
+#define	NFSV4ACC_MAXWORDS	64
+
+/*
+ * The value of ACL_Choice (draft-ietf-nfsv4-acls-update-06 5.9.1, nfs4acas)
+ * for a file system that answered choice to _PC_ACL_NFS4_CHOICE, in host
+ * order in w.  Returns the number of words.  The data items are overlaid on
+ * aca_dpool at byte offsets from its start, each a multiple of four; the
+ * draft gives no unit.  An item not given is {0, 0} (L2368).
+ */
+static int
+nfsrv_aclchoicewords(long choice, uint32_t *w)
+{
+	uint32_t bits, valid, *item, *pool;
+	int n, off;
+
+	/*
+	 * aca_bits, 5.9.2.  WRITE is judged at each WRITE, appends apart
+	 * (SEPFWX, 6.4 L3391; see nfsrvd_write()); inheritance is ZFS's
+	 * own, every flag of 8.4.1 (INHFULL, 6.4 L3500).  MBCA, RVINV:
+	 * nothing is changed into what can be stored, it is refused.
+	 * AUTHWHO: those who values are refused (nfsrv_dissectace41()).
+	 * OTHWHO: no other who values.
+	 */
+	bits = (1U << NFSV4ACC_SEPFWX) | (1U << NFSV4ACC_INHFULL);
+	if (choice & ACL_NFS4C_SMJUST3)
+		bits |= 1U << NFSV4ACC_SMJUST3;
+	if (choice & ACL_NFS4C_SMOLD)
+		bits |= 1U << NFSV4ACC_SMOLD;
+	if (choice & ACL_NFS4C_SMFULL)
+		bits |= 1U << NFSV4ACC_SMFULL;
+	if (choice & ACL_NFS4C_SVTX)
+		bits |= 1U << NFSV4ACC_SVTX;
+	if (choice & ACL_NFS4C_SVTXOLD)
+		bits |= 1U << NFSV4ACC_SVTXOLD;
+	if (choice & ACL_NFS4C_CREATOR)
+		bits |= 1U << NFSV4ACC_CRWHO;
+	if (choice & ACL_NFS4C_ORIGHTS)
+		bits |= 1U << NFSV4ACC_ORIGHTSWHO;
+	n = 0;
+	w[n++] = 1;
+	w[n++] = bits;
+
+	/* aca_ditems<>, filled in below, then aca_dpool<>. */
+	w[n++] = NFSV4ACC_NITEMS;
+	item = &w[n];
+	memset(item, 0, 2 * NFSV4ACC_NITEMS * sizeof(*item));
+	n += 2 * NFSV4ACC_NITEMS;
+	n++;			/* the length of aca_dpool */
+	pool = &w[n];
+	off = 0;
+
+	/*
+	 * IN_INFMB, ace4maskinfo (8.3.15): every mask bit that is stored and
+	 * decides something, separately; SYNCHRONIZE is stored and decides
+	 * nothing.  acms_needed is what sets a privilege bit of the mode
+	 * computed from an ACL (zfs_mode_compute(), or 10.5 with
+	 * DRAFTMODE).  acmi_defall: DELETE, which deletion under 8.3.20
+	 * allows unless denied (L7372-7378); nothing else is allowed here
+	 * without an ACE to whoever is not the owner.  acmi_defown: what
+	 * OWNER_RIGHTS@ takes away, READ_ACL and WRITE_ACL (8.4.3,
+	 * L8079-8090); what else the owner holds without an ACE,
+	 * READ_ATTRIBUTES, WRITE_ATTRIBUTES and WRITE_OWNER, is not in it.
+	 */
+	valid = NFSV4ACE_READNAMEDATTR | NFSV4ACE_WRITENAMEDATTR |
+	    NFSV4ACE_EXECUTE | NFSV4ACE_READATTRIBUTES |
+	    NFSV4ACE_WRITEATTRIBUTES | NFSV4ACE_DELETE | NFSV4ACE_READACL |
+	    NFSV4ACE_WRITEACL | NFSV4ACE_WRITEOWNER | NFSV4ACE_READEXTATTRS |
+	    NFSV4ACE_WRITEEXTATTRS;
+	item[2 * NFSV4ACC_IN_INFMB] = off;
+	item[2 * NFSV4ACC_IN_INFMB + 1] = 8 * NFSX_UNSIGNED;
+	/* acmi_dir */
+	pool[0] = valid | NFSV4ACE_LISTDIRECTORY | NFSV4ACE_ADDFILE |
+	    NFSV4ACE_ADDSUBDIRECTORY | NFSV4ACE_DELETECHILD;
+	pool[1] = pool[0];
+	pool[2] = NFSV4ACE_READDATA | NFSV4ACE_WRITEDATA | NFSV4ACE_EXECUTE;
+	if (choice & ACL_NFS4C_DRAFTMODE)
+		pool[2] |= NFSV4ACE_APPENDDATA;
+	/* acmi_ofo */
+	pool[3] = valid | NFSV4ACE_READDATA | NFSV4ACE_WRITEDATA |
+	    NFSV4ACE_APPENDDATA;
+	pool[4] = pool[3];
+	pool[5] = pool[2];
+	pool[6] = (choice & ACL_NFS4C_SVTX) ? NFSV4ACE_DELETE : 0;
+	pool[7] = NFSV4ACE_READACL | NFSV4ACE_WRITEACL;
+	off += 8;
+
+	/*
+	 * IN_ODDMB is not given: the ombr4word constants of 8.3.14 do not
+	 * agree (L6236-6242), so there is no encoding to give.  IN_STOREUA
+	 * is not given: nothing is stored and left unenforced (12.2).
+	 */
+
+	/* IN_TSUPP, 8.1.2: ALLOW and DENY. */
+	item[2 * NFSV4ACC_IN_TSUPP] = off * NFSX_UNSIGNED;
+	item[2 * NFSV4ACC_IN_TSUPP + 1] = NFSX_UNSIGNED;
+	pool[off++] = (1U << NFSV4ACE_ALLOWEDTYPE) |
+	    (1U << NFSV4ACE_DENIEDTYPE);
+
+	/* IN_WINSA, 12.3: a WRITE that starts at the end is an append. */
+	item[2 * NFSV4ACC_IN_WINSA] = off * NFSX_UNSIGNED;
+	item[2 * NFSV4ACC_IN_WINSA + 1] = 2 * NFSX_UNSIGNED;
+	pool[off++] = NFSV4ACC_A4A_WINPOB;
+	pool[off++] = NFSV4ACC_A4PT_ATEND;
+
+	/*
+	 * IN_ASLIM, 12.4: limguar and limrout in ACEs, limfetch in words
+	 * (L9860).  The acl and the dacl take what nfsrv_setacl() lets
+	 * through, the same for both; any ACL there is can be fetched
+	 * (0, L9866).  The sacl stores none.  No type has a limit of its
+	 * own.
+	 */
+	item[2 * NFSV4ACC_IN_ASLIM] = off * NFSX_UNSIGNED;
+	item[2 * NFSV4ACC_IN_ASLIM + 1] = 10 * NFSX_UNSIGNED;
+	pool[off++] = (ACL_MAX_ENTRIES - 6) / 2;	/* acl */
+	pool[off++] = (ACL_MAX_ENTRIES - 6) / 2;
+	pool[off++] = 0;
+	pool[off++] = 0;				/* sacl */
+	pool[off++] = 0;
+	pool[off++] = 0;
+	pool[off++] = (ACL_MAX_ENTRIES - 6) / 2;	/* dacl */
+	pool[off++] = (ACL_MAX_ENTRIES - 6) / 2;
+	pool[off++] = 0;
+	pool[off++] = 0;				/* a4as_types<> */
+
+	pool[-1] = off * NFSX_UNSIGNED;
+	n += off;
+	KASSERT(n <= NFSV4ACC_MAXWORDS, ("nfsrv_aclchoicewords: %d", n));
+	return (n);
+}
+
+/* Put ACL_Choice in the reply; see nfsrv_aclchoicewords(). */
+int
+nfsrv_putaclchoice(struct nfsrv_descript *nd, long choice)
+{
+	uint32_t w[NFSV4ACC_MAXWORDS], *tl;
+	int i, n;
+
+	n = nfsrv_aclchoicewords(choice, w);
+	NFSM_BUILD(tl, uint32_t *, n * NFSX_UNSIGNED);
+	for (i = 0; i < n; i++)
+		*tl++ = txdr_unsigned(w[i]);
+	return (n * NFSX_UNSIGNED);
+}
+
+/*
+ * Take ACL_Choice off the request and, for VERIFY and NVERIFY, compare it
+ * with the value GETATTR would give: read-only (L1720), so compared as a
+ * whole.  *sizep is its length.
+ */
+int
+nfsrv_cmpaclchoice(struct nfsrv_descript *nd, vnode_t vp, int compare,
+    int *retcmpp, int *sizep)
+{
+	uint32_t got[NFSV4ACC_MAXWORDS], want[NFSV4ACC_MAXWORDS], *tl;
+	int error = 0, i, k, n, len, part;
+	bool fits = true;
+	long choice;
+
+	n = 0;
+	*sizep = 0;
+	for (part = 0; part < 3; part++) {
+		NFSM_DISSECT(tl, uint32_t *, NFSX_UNSIGNED);
+		len = fxdr_unsigned(int, *tl);
+		*sizep += NFSX_UNSIGNED;
+		if (n < NFSV4ACC_MAXWORDS)
+			got[n++] = len;
+		else
+			fits = false;
+		/* words of aca_bits, pairs of aca_ditems, bytes of aca_dpool */
+		if (len < 0 || len > 1024) {
+			error = NFSERR_BADXDR;
+			goto nfsmout;
+		}
+		k = (part == 0) ? len : (part == 1) ? 2 * len :
+		    NFSM_RNDUP(len) / NFSX_UNSIGNED;
+		for (i = 0; i < k; i++) {
+			NFSM_DISSECT(tl, uint32_t *, NFSX_UNSIGNED);
+			*sizep += NFSX_UNSIGNED;
+			if (n < NFSV4ACC_MAXWORDS)
+				got[n++] = fxdr_unsigned(uint32_t, *tl);
+			else
+				fits = false;
+		}
+	}
+	if (!compare || *retcmpp != 0)
+		goto nfsmout;
+	if (!nfsrv_aclchoice_active(nd, vp) ||
+	    VOP_PATHCONF(vp, _PC_ACL_NFS4_CHOICE, &choice) != 0) {
+		*retcmpp = NFSERR_ATTRNOTSUPP;
+		goto nfsmout;
+	}
+	k = nfsrv_aclchoicewords(choice, want);
+	if (!fits || k != n || memcmp(got, want, n * sizeof(got[0])) != 0)
+		*retcmpp = NFSERR_NOTSAME;
 nfsmout:
 	NFSEXITCODE2(error, nd);
 	return (error);
@@ -1453,6 +1721,14 @@ nfsv4_loadattr(struct nfsrv_descript *nd, vnode_t vp,
 		error = NFSERR_BADXDR;
 		goto nfsmout;
 	    }
+	    if (NFSISSET_ATTRBIT(&attrbits, bitpos) &&
+		NFSISACLCHOICE_ATTRBIT(nd, bitpos)) {
+		error = nfsrv_cmpaclchoice(nd, vp, compare, retcmpp, &cnt);
+		if (error != 0)
+		    goto nfsmout;
+		attrsum += cnt;
+		continue;
+	    }
 	    if (NFSISSET_ATTRBIT(&attrbits, bitpos))
 		switch (bitpos) {
 		case NFSATTRBIT_SUPPORTEDATTRS:
@@ -1472,7 +1748,13 @@ nfsv4_loadattr(struct nfsrv_descript *nd, vnode_t vp,
 			   if (nfsrv_useacl == 0 || nfs_supportsnfsv4acls(vp) == 0) {
 				NFSCLRBIT_ATTRBIT(&checkattrbits, NFSATTRBIT_ACL);
 				NFSCLRBIT_ATTRBIT(&checkattrbits, NFSATTRBIT_ACLSUPPORT);
+				NFSCLRBIT_ATTRBIT(&checkattrbits, NFSATTRBIT_DACL);
+				NFSCLRBIT_ATTRBIT(&checkattrbits, NFSATTRBIT_SACL);
 		   	   }
+			   if (nfsrv_aclchoice != 0 &&
+			       !nfsrv_aclchoice_active(nd, vp))
+				NFSCLRBIT_ATTRBIT(&checkattrbits,
+				    nfsrv_aclchoice_attr);
 			   /* Some filesystem do not support POSIX ACL   */
 			   if (nfsrv_useacl == 0 || nfs_supportsposixacls(vp) == 0) {
 				NFSCLRBIT_ATTRBIT(&checkattrbits, NFSATTRBIT_POSIXACCESSACL);
@@ -1711,6 +1993,13 @@ nfsv4_loadattr(struct nfsrv_descript *nd, vnode_t vp,
 				if (aceerr || vaclp == NULL ||
 				    nfsrv_compareacl(vaclp, naclp))
 				    *retcmpp = NFSERR_NOTSAME;
+				/*
+				 * One that could not be fetched, 5.3 of
+				 * draft-ietf-nfsv4-acls-update-06 (L1690).
+				 */
+				if (aceerr == NFSERR_ACLST_TOOBIG &&
+				    nfsrv_aclchoice_active(nd, vp))
+				    *retcmpp = NFSERR_ACLFT_TOOBIG;
 				if (vaclp != NULL && vaclp != aclp)
 				    acl_free(vaclp);
 				acl_free(naclp);
@@ -1733,6 +2022,80 @@ nfsv4_loadattr(struct nfsrv_descript *nd, vnode_t vp,
 				    goto nfsmout;
 			}
 			attrsum += cnt;
+			break;
+		case NFSATTRBIT_DACL:
+			if (compare && (nd->nd_flag & ND_NFSV41) == 0) {
+				if (!(*retcmpp))
+					*retcmpp = NFSERR_ATTRNOTSUPP;
+				bitpos = NFSATTRBIT_MAX;
+				break;
+			}
+			/*
+			 * As the acl, with na41_flag and ACE4_INHERITED_ACE,
+			 * RFC 8881 6.4.3.2.
+			 */
+			if (compare && !(*retcmpp) && nfsrv_useacl &&
+			    nfs_supportsnfsv4acls(vp)) {
+				NFSACL_T *naclp, *vaclp;
+
+				naclp = acl_alloc(M_WAITOK);
+				error = nfsrv_dissectdacl(nd, naclp, true,
+				    &aceerr, &cnt);
+				if (error) {
+				    acl_free(naclp);
+				    goto nfsmout;
+				}
+				vaclp = acl_alloc(M_WAITOK);
+				if (aceerr != 0 || vp == NULL ||
+				    VOP_GETACL(vp, ACL_TYPE_NFS4, vaclp, cred,
+				    p) != 0 ||
+				    nfsrv_compareacl(vaclp, naclp) ||
+				    (ACL_NFS4_FLAGS(vaclp) & ACL_NFS4F_BITS) !=
+				    (ACL_NFS4_FLAGS(naclp) & ACL_NFS4F_BITS))
+					*retcmpp = NFSERR_NOTSAME;
+				if (aceerr == NFSERR_ACLST_TOOBIG &&
+				    nfsrv_aclchoice_active(nd, vp))
+					*retcmpp = NFSERR_ACLFT_TOOBIG;
+				acl_free(vaclp);
+				acl_free(naclp);
+			} else {
+				error = nfsrv_dissectdacl(nd, NULL, compare != 0,
+				    &aceerr, &cnt);
+				if (error)
+				    goto nfsmout;
+				if (compare && !(*retcmpp))
+				    *retcmpp = NFSERR_ATTRNOTSUPP;
+			}
+			attrsum += cnt;
+			break;
+		case NFSATTRBIT_SACL:
+			if (compare && (nd->nd_flag & ND_NFSV41) == 0) {
+				if (!(*retcmpp))
+					*retcmpp = NFSERR_ATTRNOTSUPP;
+				bitpos = NFSATTRBIT_MAX;
+				break;
+			}
+			/* Always empty here; see nfsv4_fillattr(). */
+			NFSM_DISSECT(tl, uint32_t *, 2 * NFSX_UNSIGNED);
+			i = fxdr_unsigned(int, *(tl + 1));
+			attrsum += 2 * NFSX_UNSIGNED;
+			if (compare && !(*retcmpp)) {
+				if (nfsrv_useacl == 0 ||
+				    nfs_supportsnfsv4acls(vp) == 0)
+					*retcmpp = NFSERR_ATTRNOTSUPP;
+				else if (*tl != 0 || i != 0)
+					*retcmpp = NFSERR_NOTSAME;
+			}
+			if (i < 0 || i > 10240) {
+				error = NFSERR_BADXDR;
+				goto nfsmout;
+			}
+			for (j = 0; j < i; j++) {
+				error = nfsrv_skipace(nd, ACL_TYPE_NFS4, &cnt);
+				if (error)
+					goto nfsmout;
+				attrsum += cnt;
+			}
 			break;
 		case NFSATTRBIT_ACLSUPPORT:
 			NFSM_DISSECT(tl, u_int32_t *, NFSX_UNSIGNED);
@@ -2890,6 +3253,7 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 	NFSACL_T *ndaclp = NULL, *xaclp = NULL, *nxaclp = NULL;
 	short irflag;
 	bool nowho, xdaclsupp, xdaclwanted;
+	long aclchoice;
 #ifdef QUOTA
 	struct dqblk dqb;
 	uid_t savuid;
@@ -2946,6 +3310,20 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 		} else
 			NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_XDACL);
 	}
+	/* What the file system says for ACL_Choice, or 0 if not served. */
+	aclchoice = 0;
+	if ((p != NULL || cred != NULL) && nfsrv_aclchoice != 0 &&
+	    nfsrv_useacl != 0 && (nd->nd_flag & ND_NFSV41) != 0 &&
+	    vp != NULL && supports_nfsv4acls == SUPPACL_NFSV4 &&
+	    NFSVOPLOCK(vp, LK_SHARED) == 0) {
+		if (VOP_PATHCONF(vp, _PC_ACL_NFS4_CHOICE, &aclchoice) != 0 ||
+		    (aclchoice & ACL_NFS4C_VALID) == 0)
+			aclchoice = 0;
+		NFSVOPUNLOCK(vp);
+	}
+	if (aclchoice == 0 && nfsrv_aclchoice != 0 && (p != NULL ||
+	    cred != NULL))
+		NFSCLRBIT_ATTRBIT(retbitp, nfsrv_aclchoice_attr);
 	nfsvno_getfs(&fsinf, isdgram);
 	/*
 	 * Get the VFS_STATFS(), since some attributes need them.
@@ -2982,10 +3360,19 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 		supports_nfsv4acls != SUPPACL_NFSV4))) {
 		NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_ACLSUPPORT);
 	}
-	if (NFSISSET_ATTRBIT(retbitp, NFSATTRBIT_ACL)) {
+	/* The sacl, always empty here (nfsv4_sattr()). */
+	if (NFSISSET_ATTRBIT(retbitp, NFSATTRBIT_SACL) &&
+	    (nfsrv_useacl == 0 || ((cred != NULL || p != NULL) &&
+		supports_nfsv4acls != SUPPACL_NFSV4))) {
+		NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_SACL);
+	}
+	/* The dacl is the acl with its flags (RFC 8881 6.4.3.2). */
+	if (NFSISSET_ATTRBIT(retbitp, NFSATTRBIT_ACL) ||
+	    NFSISSET_ATTRBIT(retbitp, NFSATTRBIT_DACL)) {
 		if (nfsrv_useacl == 0 || ((cred != NULL || p != NULL) &&
 		    supports_nfsv4acls != SUPPACL_NFSV4)) {
 			NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_ACL);
+			NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_DACL);
 		} else if (naclp != NULL) {
 			if (NFSVOPLOCK(vp, LK_SHARED) == 0) {
 				error = VOP_ACCESSX(vp, VREAD_ACL, cred, p);
@@ -3013,6 +3400,7 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 					return (0);
 				}
 				NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_ACL);
+				NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_DACL);
 			}
 		}
 	}
@@ -3095,6 +3483,11 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 	 * Now, loop around filling in the attributes for each bit set.
 	 */
 	for (bitpos = 0; bitpos < NFSATTRBIT_MAX; bitpos++) {
+	    if (NFSISSET_ATTRBIT(retbitp, bitpos) && aclchoice != 0 &&
+		NFSISACLCHOICE_ATTRBIT(nd, bitpos)) {
+		retnum += nfsrv_putaclchoice(nd, aclchoice);
+		continue;
+	    }
 	    if (NFSISSET_ATTRBIT(retbitp, bitpos)) {
 		switch (bitpos) {
 		case NFSATTRBIT_SUPPORTEDATTRS:
@@ -3105,7 +3498,11 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 			    && supports_nfsv4acls != SUPPACL_NFSV4)) {
 			    NFSCLRBIT_ATTRBIT(&attrbits,NFSATTRBIT_ACLSUPPORT);
 			    NFSCLRBIT_ATTRBIT(&attrbits,NFSATTRBIT_ACL);
+			    NFSCLRBIT_ATTRBIT(&attrbits,NFSATTRBIT_DACL);
+			    NFSCLRBIT_ATTRBIT(&attrbits,NFSATTRBIT_SACL);
 			}
+			if (aclchoice == 0 && nfsrv_aclchoice != 0)
+			    NFSCLRBIT_ATTRBIT(&attrbits, nfsrv_aclchoice_attr);
 			if (nfsrv_useacl == 0 || ((cred != NULL || p != NULL)
 			    && supports_nfsv4acls != SUPPACL_POSIX)) {
 				NFSCLRBIT_ATTRBIT(&attrbits,
@@ -3204,6 +3601,24 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 			*tl = 0;
 			retnum += NFSX_UNSIGNED;
 			retnum += nfsrv_buildacl(nd, xaclp, vp->v_type, p);
+			break;
+		case NFSATTRBIT_DACL:
+			NFSM_BUILD(tl, u_int32_t *, NFSX_UNSIGNED);
+			*tl = txdr_unsigned(ACL_NFS4_FLAGS(aclp) &
+			    NFSV4ACL_ALLFLAGS);
+			retnum += NFSX_UNSIGNED;
+			retnum += nfsrv_buildacl41(nd, aclp, vp->v_type, true,
+			    p);
+			break;
+		case NFSATTRBIT_SACL:
+			/*
+			 * No AUDIT or ALARM ACE is supported, so the sacl is
+			 * empty (draft-ietf-nfsv4-acls-update-06 5.11).
+			 */
+			NFSM_BUILD(tl, uint32_t *, 2 * NFSX_UNSIGNED);
+			*tl++ = 0;
+			*tl = 0;
+			retnum += 2 * NFSX_UNSIGNED;
 			break;
 		case NFSATTRBIT_ACLSUPPORT:
 			NFSM_BUILD(tl, u_int32_t *, NFSX_UNSIGNED);

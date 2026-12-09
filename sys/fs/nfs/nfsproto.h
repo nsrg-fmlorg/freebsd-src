@@ -225,8 +225,19 @@
 #define	NFSERR_NOXATTR		10095
 #define	NFSERR_XATTR2BIG	10096
 
+/*
+ * draft-ietf-nfsv4-acls-update-06 5.3: ACLs too large to set or to fetch.
+ * The draft's 10095-10098 are the two above and draft-haynes-nfsv4-
+ * flexfiles-v2's from 10097; these are tentative, the draft's plus 100.
+ * Returned only with the ACL_Choice attribute served (L1648).
+ */
+#define	NFSERR_ACLST_POORFIT	10195
+#define	NFSERR_ACLST_NOFIT	10196
+#define	NFSERR_ACLST_TOOBIG	10197
+#define	NFSERR_ACLFT_TOOBIG	10198
+
 /* Maximum value of all the NFS error values. */
-#define	NFSERR_MAXERRVAL	NFSERR_XATTR2BIG
+#define	NFSERR_MAXERRVAL	NFSERR_ACLFT_TOOBIG
 
 #define	NFSERR_STALEWRITEVERF	30001	/* Fake return for nfs_commit() */
 #define	NFSERR_DONTREPLY	30003	/* Don't process request */
@@ -520,6 +531,7 @@
 #define	NFSV4ACE_SUCCESSFULACCESS	0x00000010
 #define	NFSV4ACE_FAILEDACCESS		0x00000020
 #define	NFSV4ACE_IDENTIFIERGROUP	0x00000040
+#define	NFSV4ACE_INHERITED		0x00000080	/* RFC 8881 6.2.1.4.1 */
 
 #define	NFSV4ACE_READDATA		0x00000001
 #define	NFSV4ACE_LISTDIRECTORY		0x00000001
@@ -539,6 +551,17 @@
 #define	NFSV4ACE_WRITEACL		0x00040000
 #define	NFSV4ACE_WRITEOWNER		0x00080000
 #define	NFSV4ACE_SYNCHRONIZE		0x00100000
+/* draft-ietf-nfsv4-acls-update-06 8.3.1, L4730-4732 */
+#define	NFSV4ACE_READEXTATTRS		0x00200000
+#define	NFSV4ACE_WRITEEXTATTRS		0x00400000
+#define	NFSV4ACE_SACLACCESS		0x00800000
+
+/* aclflag4 of an nfsacl41, RFC 8881 6.4.3.2 */
+#define	NFSV4ACL_AUTOINHERIT		0x00000001
+#define	NFSV4ACL_PROTECTED		0x00000002
+#define	NFSV4ACL_DEFAULTED		0x00000004
+#define	NFSV4ACL_ALLFLAGS		(NFSV4ACL_AUTOINHERIT |		\
+	NFSV4ACL_PROTECTED | NFSV4ACL_DEFAULTED)
 
 /*
  * Here are the mappings between mode bits and acl mask bits for
@@ -1040,6 +1063,42 @@ struct nfsv3_sattr {
 #ifndef NFSATTRBIT_XDACL
 #define	NFSATTRBIT_XDACL		95
 #endif
+/*
+ * ACL_Choice, draft-ietf-nfsv4-acls-update-06 5.9.  The draft's 89 is
+ * acl_trueform of draft-ietf-nfsv4-posix-acls, above; this default is
+ * tentative, and vfs.nfsd.acl_choice_attr changes it at run time.  It is
+ * served from NFSv4.1 on (L3884) and only when vfs.nfsd.acl_choice is set.
+ */
+#define	NFSATTRBIT_ACLCHOICE_DEFAULT	94
+
+/* acc4bitnums, 5.9.2 (L2414-2437) */
+#define	NFSV4ACC_SEPFWX			1
+#define	NFSV4ACC_MBCA			7
+#define	NFSV4ACC_SMJUST3		8
+#define	NFSV4ACC_SMOLD			9
+#define	NFSV4ACC_SMFULL			10
+#define	NFSV4ACC_AUTHWHO		12
+#define	NFSV4ACC_INHFULL		14
+#define	NFSV4ACC_RVINV			16
+#define	NFSV4ACC_OTHWHO			17
+#define	NFSV4ACC_SVTX			18
+#define	NFSV4ACC_SVTXOLD		19
+#define	NFSV4ACC_CRWHO			20
+#define	NFSV4ACC_ORIGHTSWHO		21
+
+/* acc4dinums, 5.9.3 (L2759-2766) */
+#define	NFSV4ACC_IN_INFMB		0
+#define	NFSV4ACC_IN_ODDMB		1
+#define	NFSV4ACC_IN_STOREUA		2
+#define	NFSV4ACC_IN_TSUPP		3
+#define	NFSV4ACC_IN_WINSA		4
+#define	NFSV4ACC_IN_ASLIM		5
+#define	NFSV4ACC_NITEMS			6
+
+/* acc4_app and acc4_ptype, 12.3 (L9655-9666); A44_WINPOB is A4A_WINPOB */
+#define	NFSV4ACC_A4A_NONE		0
+#define	NFSV4ACC_A4A_WINPOB		3
+#define	NFSV4ACC_A4PT_ATEND		0
 
 #define	NFSATTRBM_SUPPORTEDATTRS	0x00000001
 #define	NFSATTRBM_TYPE			0x00000002
@@ -1198,6 +1257,8 @@ struct nfsv3_sattr {
 	NFSATTRBM_QUOTAHARD |                        			\
     	NFSATTRBM_QUOTASOFT |                        			\
     	NFSATTRBM_QUOTAUSED |						\
+	NFSATTRBM_DACL |						\
+	NFSATTRBM_SACL |						\
 	NFSATTRBM_FSLAYOUTTYPE)
 
 #ifdef QUOTA
@@ -1246,6 +1307,8 @@ struct nfsv3_sattr {
 	NFSATTRBM_ACL)
 #define	NFSATTRBIT_SETABLE1						\
  	(NFSATTRBM_MODE |						\
+	NFSATTRBM_DACL |						\
+	NFSATTRBM_SACL |						\
  	NFSATTRBM_OWNER |						\
  	NFSATTRBM_OWNERGROUP |						\
 	NFSATTRBM_SYSTEM |						\
@@ -1262,7 +1325,9 @@ struct nfsv3_sattr {
  * NFSATTRBIT_NFSV41 - Attributes only supported by NFSv4.1.
  */
 #define	NFSATTRBIT_NFSV41_1						\
-	(NFSATTRBM_FSLAYOUTTYPE)
+	(NFSATTRBM_FSLAYOUTTYPE |					\
+	NFSATTRBM_DACL |						\
+	NFSATTRBM_SACL)
 #define	NFSATTRBIT_NFSV41_2						\
 	(NFSATTRBM_LAYOUTTYPE |						\
 	NFSATTRBM_LAYOUTBLKSIZE |					\

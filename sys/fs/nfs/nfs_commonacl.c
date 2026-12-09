@@ -31,9 +31,24 @@
 #include <fs/nfs/nfsport.h>
 
 extern int nfsrv_useacl;
+NFSD_VNET_DECLARE(uid_t, nfsrv_defaultuid);
+NFSD_VNET_DECLARE(gid_t, nfsrv_defaultgid);
 
 static int nfsrv_acemasktoperm(u_int32_t acetype, u_int32_t mask, int owner,
     __enum_uint8(vtype) type, acl_perm_t *permp);
+
+/*
+ * The who values of draft-ietf-nfsv4-acls-update-06 8.4.3 for which
+ * authentication matters (L7995-8010, INTERACTIVE@ to AUTHENTICATED@).
+ * Nothing here can tell whether a requester was authenticated so as to
+ * match them, and storing them unenforced would need ACC4IN_STOREUA; they
+ * are refused as who values the server cannot represent, 8.4.3.2 (L8237),
+ * and ACC4BN_AUTHWHO says so.
+ */
+static const char *nfsrv_authwho[] = {
+	"INTERACTIVE@", "NETWORK@", "DIALUP@", "BATCH@", "SERVICE@",
+	"ANONYMOUS@", "AUTHENTICATED@", NULL
+};
 
 /*
  * Handle xdr for an NFSv4 ace.
@@ -42,8 +57,22 @@ int
 nfsrv_dissectace(struct nfsrv_descript *nd, struct acl_entry *acep,
     bool server, int *aceerrp, int *acesizep)
 {
+
+	return (nfsrv_dissectace41(nd, acep, server, false, aceerrp,
+	    acesizep));
+}
+
+/*
+ * The same, for an ACE of the dacl (dacl true), which may carry
+ * ACE4_INHERITED_ACE; the acl may not, RFC 8881 6.2.1.4.1 and
+ * draft-ietf-nfsv4-acls-update-06 8.4.1 (L7777): there it is cleared.
+ */
+int
+nfsrv_dissectace41(struct nfsrv_descript *nd, struct acl_entry *acep,
+    bool server, bool dacl, int *aceerrp, int *acesizep)
+{
 	u_int32_t *tl;
-	int len, gotid = 0, owner = 0, error = 0, aceerr = 0;
+	int len, gotid = 0, owner = 0, error = 0, aceerr = 0, i;
 	u_char *name, namestr[NFSV4_SMALLSTR + 1];
 	u_int32_t flag, mask, acetype;
 	gid_t gid;
@@ -105,6 +134,22 @@ nfsrv_dissectace(struct nfsrv_descript *nd, struct acl_entry *acep,
 		acep->ae_id = ACL_UNDEFINED_ID;
 		owner = 1;
 		gotid = 1;
+	} else if (len == 14 && !NFSBCMP(name, "CREATOR_OWNER@", 14)) {
+		/* draft-ietf-nfsv4-acls-update-06 8.4.3 */
+		acep->ae_tag = ACL_CREATOR_OWNER;
+		acep->ae_id = ACL_UNDEFINED_ID;
+		gotid = 1;
+	} else if (len == 14 && !NFSBCMP(name, "CREATOR_GROUP@", 14)) {
+		acep->ae_tag = ACL_CREATOR_GROUP;
+		acep->ae_id = ACL_UNDEFINED_ID;
+		gotid = 1;
+	}
+	for (i = 0; gotid == 0 && server && nfsrv_authwho[i] != NULL; i++) {
+		if ((size_t)len == strlen(nfsrv_authwho[i]) &&
+		    !NFSBCMP(name, nfsrv_authwho[i], len)) {
+			aceerr = NFSERR_BADOWNER;
+			gotid = 1;
+		}
 	}
 	if (gotid == 0) {
 		if (flag & NFSV4ACE_IDENTIFIERGROUP) {
@@ -112,6 +157,23 @@ nfsrv_dissectace(struct nfsrv_descript *nd, struct acl_entry *acep,
 			aceerr = nfsv4_strtogid(nd, name, len, &gid);
 			if (aceerr == 0)
 				acep->ae_id = (uid_t)gid;
+			/*
+			 * A user with ACE4_IDENTIFIER_GROUP is a group of
+			 * that one member (draft-ietf-nfsv4-acls-update-06
+			 * 8.4.1, L7733-7736), which is what an entry of
+			 * the user grants and denies.  A name that is no
+			 * group comes back as BADOWNER, or with nfsuserd
+			 * running as the default group.
+			 */
+			if (server && (aceerr == NFSERR_BADOWNER ||
+			    (aceerr == 0 &&
+			     gid == NFSD_VNET(nfsrv_defaultgid))) &&
+			    nfsv4_strtouid(nd, name, len, &uid) == 0 &&
+			    uid != NFSD_VNET(nfsrv_defaultuid)) {
+				acep->ae_tag = ACL_USER;
+				acep->ae_id = uid;
+				aceerr = 0;
+			}
 		} else {
 			acep->ae_tag = ACL_USER;
 			aceerr = nfsv4_strtouid(nd, name, len, &uid);
@@ -151,6 +213,19 @@ nfsrv_dissectace(struct nfsrv_descript *nd, struct acl_entry *acep,
 			flag &= ~NFSV4ACE_FAILEDACCESS;
 			acep->ae_flags |= ACL_ENTRY_FAILED_ACCESS;
 		}
+		if (flag & NFSV4ACE_INHERITED) {
+			flag &= ~NFSV4ACE_INHERITED;
+			if (dacl)
+				acep->ae_flags |= ACL_ENTRY_INHERITED;
+		}
+		/*
+		 * CREATOR_OWNER@ and CREATOR_GROUP@ only in an inherit-only
+		 * ACE (draft-ietf-nfsv4-acls-update-06 8.4.3, L8018).
+		 */
+		if ((acep->ae_tag == ACL_CREATOR_OWNER ||
+		    acep->ae_tag == ACL_CREATOR_GROUP) &&
+		    !(acep->ae_flags & ACL_ENTRY_INHERIT_ONLY))
+			aceerr = NFSERR_INVAL;
 		/*
 		 * Set ae_entry_type.
 		 */
@@ -171,6 +246,14 @@ nfsrv_dissectace(struct nfsrv_descript *nd, struct acl_entry *acep,
 	 */
 	if (aceerr == 0 && flag != 0)
 		aceerr = NFSERR_ATTRNOTSUPP;
+
+	/*
+	 * ACE4_SACL_ACCESS only in AUDIT and ALARM ACEs, which a server
+	 * refuses above (draft-ietf-nfsv4-acls-update-06 8.3.10, L5703).
+	 */
+	if (aceerr == 0 && server && (mask & NFSV4ACE_SACLACCESS) != 0 &&
+	    (acetype == NFSV4ACE_ALLOWEDTYPE || acetype == NFSV4ACE_DENIEDTYPE))
+		aceerr = NFSERR_INVAL;
 
 	/*
 	 * And turn the mask into perm bits.
@@ -347,6 +430,14 @@ nfsrv_acemasktoperm(u_int32_t acetype, u_int32_t mask, int owner,
 		mask &= ~NFSV4ACE_SYNCHRONIZE;
 		perm |= ACL_SYNCHRONIZE;
 	}
+	if (mask & NFSV4ACE_READEXTATTRS) {
+		mask &= ~NFSV4ACE_READEXTATTRS;
+		perm |= ACL_READ_EXT_ATTRS;
+	}
+	if (mask & NFSV4ACE_WRITEEXTATTRS) {
+		mask &= ~NFSV4ACE_WRITEEXTATTRS;
+		perm |= ACL_WRITE_EXT_ATTRS;
+	}
 	if (mask != 0) {
 		error = NFSERR_ATTRNOTSUPP;
 		goto out;
@@ -360,7 +451,7 @@ out:
 
 /* local functions */
 static int nfsrv_buildace(struct nfsrv_descript *, u_char *, int,
-    __enum_uint8(vtype), int, int, struct acl_entry *);
+    __enum_uint8(vtype), int, int, bool, struct acl_entry *);
 static int nfsrv_buildposixace(struct nfsrv_descript *, u_char *, int,
     struct acl_entry *);
 
@@ -369,7 +460,8 @@ static int nfsrv_buildposixace(struct nfsrv_descript *, u_char *, int,
  */
 static int
 nfsrv_buildace(struct nfsrv_descript *nd, u_char *name, int namelen,
-    __enum_uint8(vtype) type, int group, int owner, struct acl_entry *ace)
+    __enum_uint8(vtype) type, int group, int owner, bool dacl,
+    struct acl_entry *ace)
 {
 	u_int32_t *tl, aceflag = 0x0, acemask = 0x0, acetype;
 	int full_len;
@@ -405,6 +497,9 @@ nfsrv_buildace(struct nfsrv_descript *nd, u_char *name, int namelen,
 		aceflag |= NFSV4ACE_SUCCESSFULACCESS;
 	if (ace->ae_flags & ACL_ENTRY_FAILED_ACCESS)
 		aceflag |= NFSV4ACE_FAILEDACCESS;
+	/* Only in the dacl; see nfsrv_dissectace41(). */
+	if (dacl && (ace->ae_flags & ACL_ENTRY_INHERITED))
+		aceflag |= NFSV4ACE_INHERITED;
 	if (group)
 		aceflag |= NFSV4ACE_IDENTIFIERGROUP;
 	*tl++ = txdr_unsigned(aceflag);
@@ -437,6 +532,10 @@ nfsrv_buildace(struct nfsrv_descript *nd, u_char *name, int namelen,
 			acemask |= NFSV4ACE_WRITEOWNER;
 		if (ace->ae_perm & ACL_SYNCHRONIZE)
 			acemask |= NFSV4ACE_SYNCHRONIZE;
+		if (ace->ae_perm & ACL_READ_EXT_ATTRS)
+			acemask |= NFSV4ACE_READEXTATTRS;
+		if (ace->ae_perm & ACL_WRITE_EXT_ATTRS)
+			acemask |= NFSV4ACE_WRITEEXTATTRS;
 	} else {
 		acemask = nfs_aceperm(ace->ae_perm);
 	}
@@ -482,6 +581,10 @@ nfs_aceperm(acl_perm_t ae_perm)
 		acemask |= NFSV4ACE_WRITEOWNER;
 	if (ae_perm & ACL_SYNCHRONIZE)
 		acemask |= NFSV4ACE_SYNCHRONIZE;
+	if (ae_perm & ACL_READ_EXT_ATTRS)
+		acemask |= NFSV4ACE_READEXTATTRS;
+	if (ae_perm & ACL_WRITE_EXT_ATTRS)
+		acemask |= NFSV4ACE_WRITEEXTATTRS;
 	return (acemask);
 }
 
@@ -553,6 +656,8 @@ nfsrv_aclhaswho(NFSACL_T *aclp)
 		case ACL_GROUP_OBJ:
 		case ACL_EVERYONE:
 		case ACL_OWNER_RIGHTS:
+		case ACL_CREATOR_OWNER:
+		case ACL_CREATOR_GROUP:
 		case ACL_USER:
 		case ACL_GROUP:
 			break;
@@ -569,6 +674,15 @@ nfsrv_aclhaswho(NFSACL_T *aclp)
 int
 nfsrv_buildacl(struct nfsrv_descript *nd, NFSACL_T *aclp, __enum_uint8(vtype) type,
     NFSPROC_T *p)
+{
+
+	return (nfsrv_buildacl41(nd, aclp, type, false, p));
+}
+
+/* The same, for the dacl when dacl is true; see nfsrv_buildace(). */
+int
+nfsrv_buildacl41(struct nfsrv_descript *nd, NFSACL_T *aclp,
+    __enum_uint8(vtype) type, bool dacl, NFSPROC_T *p)
 {
 	int i, entrycnt = 0, retlen;
 	u_int32_t *entrycntp;
@@ -603,6 +717,16 @@ nfsrv_buildacl(struct nfsrv_descript *nd, NFSACL_T *aclp, __enum_uint8(vtype) ty
 			name = "OWNER_RIGHTS@";
 			namelen = 13;
 			break;
+		case ACL_CREATOR_OWNER:
+			name = "CREATOR_OWNER@";
+			namelen = 14;
+			break;
+		case ACL_CREATOR_GROUP:
+			/* As GROUP@ above. */
+			isgroup = 1;
+			name = "CREATOR_GROUP@";
+			namelen = 14;
+			break;
 		case ACL_USER:
 			name = namestr;
 			nfsv4_uidtostr(aclp->acl_entry[i].ae_id, &name,
@@ -623,7 +747,7 @@ nfsrv_buildacl(struct nfsrv_descript *nd, NFSACL_T *aclp, __enum_uint8(vtype) ty
 			continue;
 		}
 		retlen += nfsrv_buildace(nd, name, namelen, type, isgroup,
-		    isowner, &aclp->acl_entry[i]);
+		    isowner, dacl, &aclp->acl_entry[i]);
 		entrycnt++;
 		if (malloced)
 			free(name, M_NFSSTRING);
@@ -717,6 +841,8 @@ nfsrv_compareacl(NFSACL_T *aclp1, NFSACL_T *aclp2)
 		case ACL_GROUP_OBJ:
 		case ACL_OTHER:
 		case ACL_OWNER_RIGHTS:
+		case ACL_CREATOR_OWNER:
+		case ACL_CREATOR_GROUP:
 			if (acep1->ae_perm != acep2->ae_perm)
 				return (1);
 		}
