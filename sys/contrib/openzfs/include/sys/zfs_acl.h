@@ -201,6 +201,12 @@ typedef struct zfs_acl_ids {
 #define	ZFS_ACL_PASSTHROUGH	3
 #define	ZFS_ACL_RESTRICTED	4
 #define	ZFS_ACL_PASSTHROUGH_X	5
+/*
+ * aclmode only: a chmod leaves the ACL as it was after six ACEs made from
+ * the mode, as SMFULL of draft-ietf-nfsv4-acls-update-06 10.7.1 and 10.7.3
+ * have it.  The name and the value are tentative.
+ */
+#define	ZFS_ACL_FULL		6
 
 struct znode;
 struct zfsvfs;
@@ -222,6 +228,10 @@ int zfs_fastaccesschk_execute(struct znode *, cred_t *);
 extern int zfs_zaccess_rwx(struct znode *, mode_t, int, cred_t *, zidmap_t *);
 extern int zfs_zaccess_unix(void *, int, cred_t *);
 extern boolean_t zfs_acl_owner_rights(struct znode *);
+extern boolean_t zfs_acl_has_mask(struct znode *, uint32_t);
+extern int zfs_acl_delete_old;
+extern int zfs_acl_trivial_old;
+extern int zfs_acl_mode_old;
 extern int zfs_acl_access(struct znode *, int, cred_t *);
 int zfs_acl_chmod_setattr(struct znode *, zfs_acl_t **, uint64_t);
 int zfs_zaccess_delete(struct znode *, struct znode *, cred_t *, zidmap_t *);

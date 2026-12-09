@@ -102,6 +102,13 @@ typedef struct ace {
 #define	ACE_WRITE_ACL		0x00040000
 #define	ACE_WRITE_OWNER		0x00080000
 #define	ACE_SYNCHRONIZE		0x00100000
+/*
+ * ACE4_READ_EXT_ATTRS and ACE4_WRITE_EXT_ATTRS of
+ * draft-ietf-nfsv4-acls-update-06 8.3.1 (L4730-4731): extended attributes.
+ * Not in ACE_ALL_PERMS.  Tentative as the draft.
+ */
+#define	ACE_READ_EXT_ATTRS	0x00200000
+#define	ACE_WRITE_EXT_ATTRS	0x00400000
 
 #define	ACE_FILE_INHERIT_ACE		0x0001
 #define	ACE_DIRECTORY_INHERIT_ACE	0x0002
@@ -121,6 +128,13 @@ typedef struct ace {
  * of this bit.  The value is tentative; nothing has allocated it yet.
  */
 #define	ACE_OWNER_RIGHTS		0x8000
+/*
+ * CREATOR_OWNER@ and CREATOR_GROUP@, draft-ietf-nfsv4-acls-update-06 8.4.3:
+ * set with ACE_OWNER, or with ACE_GROUP and ACE_IDENTIFIER_GROUP, and only
+ * in an inherit-only ACE.  A kernel that does not know the bit inherits
+ * OWNER@ or GROUP@ in their place.  Tentative as ACE_OWNER_RIGHTS.
+ */
+#define	ACE_CREATOR			0x0100
 
 #define	ACE_ACCESS_ALLOWED_ACE_TYPE	0x0000
 #define	ACE_ACCESS_DENIED_ACE_TYPE	0x0001
