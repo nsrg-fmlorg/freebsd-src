@@ -296,6 +296,14 @@ nfsrvd_getattr(struct nfsrv_descript *nd, int isdgram,
 				NFSCLRBIT_ATTRBIT(&tmpbits, NFSATTRBIT_XDACL);
 				accmode |= VREAD_ACL;
 			}
+			if (NFSISSET_ATTRBIT(&tmpbits, NFSATTRBIT_DACL)) {
+				NFSCLRBIT_ATTRBIT(&tmpbits, NFSATTRBIT_DACL);
+				accmode |= VREAD_ACL;
+			}
+			if (NFSISSET_ATTRBIT(&tmpbits, NFSATTRBIT_SACL)) {
+				NFSCLRBIT_ATTRBIT(&tmpbits, NFSATTRBIT_SACL);
+				accmode |= VREAD_ACL;
+			}
 			if (NFSNONZERO_ATTRBIT(&tmpbits))
 				accmode |= VREAD_ATTRIBUTES;
 			if (accmode != 0)
@@ -663,6 +671,19 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 	    }
 
 #ifdef NFS4_ACL_EXTATTR_NAME
+	    /*
+	     * An acl, dacl or xdacl of no ACE says there is no ACL
+	     * (draft-ietf-nfsv4-acls-update-06 5.2, L1612): the object gets
+	     * the ACL its mode makes, which the mode set just before has
+	     * made already (RFC 8881 6.4.1.3).  Set as ACL_TYPE_NFS4, it
+	     * leaves the entries that type does not show (acl_nfs4_extwho).
+	     * Before, it was set as given, a no-op that returned NFS4_OK.
+	     */
+	    if (!nd->nd_repstat && aclp->acl_cnt == 0 &&
+		(NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_ACL) ||
+		 NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_DACL) ||
+		 NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_XDACL)))
+		nd->nd_repstat = nfsrv_aclfrommode(vp, aclp, nd->nd_cred, p);
 	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
 		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_ACL)) {
 		/*
@@ -671,6 +692,8 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 		 */
 		tcred = exclsetattr && nfsrv_create_acl_asgiven != 0 ?
 		    newnfs_getcred() : nd->nd_cred;
+		/* ACL4_PROTECTED, RFC 8881 6.4.3.2 (draft 8.2.3, L4621). */
+		ACL_NFS4_FLAGS(aclp) = ACL_NFS4F_ACLATTR;
 		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4,
 		    tcred, p);
 		if (tcred != nd->nd_cred)
@@ -678,6 +701,18 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 		if (!nd->nd_repstat)
 		    NFSSETBIT_ATTRBIT(&retbits, NFSATTRBIT_ACL);
 	    }
+	    /* The acl with its flags (nfsrv_dissectdacl()). */
+	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
+		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_DACL)) {
+		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4,
+		    nd->nd_cred, p);
+		if (!nd->nd_repstat)
+		    NFSSETBIT_ATTRBIT(&retbits, NFSATTRBIT_DACL);
+	    }
+	    /* Only an empty one got here (nfsv4_sattr()). */
+	    if (!nd->nd_repstat &&
+		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_SACL))
+		NFSSETBIT_ATTRBIT(&retbits, NFSATTRBIT_SACL);
 	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
 		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_XDACL)) {
 		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4X,
@@ -1232,15 +1267,29 @@ nfsrvd_write(struct nfsrv_descript *nd, __unused int isdgram,
 	}
 	NFSZERO_ATTRBIT(&attrbits);
 	NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_OWNER);
+	NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_SIZE);
 	forat_ret = nfsvno_getattr(vp, &forat, nd, p, 1, &attrbits);
 	if (!nd->nd_repstat)
 		nd->nd_repstat = forat_ret;
 	if (!nd->nd_repstat &&
 	    (forat.na_uid != nd->nd_cred->cr_uid ||
-	     NFSVNO_EXSTRICTACCESS(exp)))
+	     NFSVNO_EXSTRICTACCESS(exp))) {
 		nd->nd_repstat = nfsvno_accchk(vp, VWRITE,
 		    nd->nd_cred, exp, p,
 		    NFSACCCHK_ALLOWOWNER, NFSACCCHK_VPISLOCKED, NULL);
+		/*
+		 * draft-ietf-nfsv4-acls-update-06 8.3.6: without WRITE_DATA,
+		 * APPEND_DATA lets a WRITE through that starts at the end of
+		 * the file (A4PT_ATEND, 12.3); below the end it is
+		 * NFS4ERR_ACCESS (L5310).  So it is judged for each WRITE,
+		 * with the size taken under the vnode lock it is done with.
+		 */
+		if (nd->nd_repstat != 0 && (nd->nd_flag & ND_NFSV4) != 0 &&
+		    (u_quad_t)off == forat.na_size)
+			nd->nd_repstat = nfsvno_accchk(vp, VWRITE | VAPPEND,
+			    nd->nd_cred, exp, p, NFSACCCHK_ALLOWOWNER,
+			    NFSACCCHK_VPISLOCKED, NULL);
+	}
 	/*
 	 * DS reads are marked by ND_DSSERVER or use the proxy special
 	 * stateid.
@@ -3405,9 +3454,18 @@ nfsrvd_open(struct nfsrv_descript *nd, __unused int isdgram,
 		override = NFSACCCHK_NOOVERRIDE;
 	else
 		override = NFSACCCHK_ALLOWOWNER;
-	if (!nd->nd_repstat && (stp->ls_flags & NFSLCK_WRITEACCESS))
+	if (!nd->nd_repstat && (stp->ls_flags & NFSLCK_WRITEACCESS)) {
 	    nd->nd_repstat = nfsvno_accchk(vp, VWRITE, nd->nd_cred,
 	        exp, p, override, NFSACCCHK_VPISLOCKED, NULL);
+	    /*
+	     * Who may only append opens for writing all the same: each WRITE
+	     * is judged (nfsrvd_write(); draft-ietf-nfsv4-acls-update-06
+	     * 6.4, L3391-3396).
+	     */
+	    if (nd->nd_repstat)
+		nd->nd_repstat = nfsvno_accchk(vp, VWRITE | VAPPEND,
+		    nd->nd_cred, exp, p, override, NFSACCCHK_VPISLOCKED, NULL);
+	}
 	if (!nd->nd_repstat && (stp->ls_flags & NFSLCK_READACCESS)) {
 	    nd->nd_repstat = nfsvno_accchk(vp, VREAD, nd->nd_cred,
 	        exp, p, override, NFSACCCHK_VPISLOCKED, NULL);

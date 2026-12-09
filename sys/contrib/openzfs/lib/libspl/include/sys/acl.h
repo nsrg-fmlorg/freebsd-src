@@ -98,6 +98,9 @@ typedef struct acl_info acl_t;
 #define	ACE_WRITE_ACL		0x00040000	/* (all) setsecattr */
 #define	ACE_WRITE_OWNER		0x00080000	/* (all) chown */
 #define	ACE_SYNCHRONIZE		0x00100000	/* (all) */
+/* draft-ietf-nfsv4-acls-update-06 8.3.1; not in ACE_ALL_PERMS, tentative */
+#define	ACE_READ_EXT_ATTRS	0x00200000	/* (all) extended attributes */
+#define	ACE_WRITE_EXT_ATTRS	0x00400000	/* (all) extended attributes */
 
 #define	ACE_FILE_INHERIT_ACE		0x0001
 #define	ACE_DIRECTORY_INHERIT_ACE	0x0002
@@ -117,6 +120,13 @@ typedef struct acl_info acl_t;
  * of this bit.  The value is tentative; nothing has allocated it yet.
  */
 #define	ACE_OWNER_RIGHTS		0x8000
+/*
+ * CREATOR_OWNER@ and CREATOR_GROUP@, draft-ietf-nfsv4-acls-update-06 8.4.3:
+ * set with ACE_OWNER, or with ACE_GROUP and ACE_IDENTIFIER_GROUP, and only
+ * in an inherit-only ACE.  A kernel that does not know the bit inherits
+ * OWNER@ or GROUP@ in their place.  Tentative as ACE_OWNER_RIGHTS.
+ */
+#define	ACE_CREATOR			0x0100
 
 #define	ACE_ACCESS_ALLOWED_ACE_TYPE	0x0000
 #define	ACE_ACCESS_DENIED_ACE_TYPE	0x0001

@@ -336,6 +336,13 @@ void newnfs_copycred(struct nfscred *, struct ucred *);
 void newnfs_copyincred(struct ucred *, struct nfscred *);
 int nfsrv_dissectacl(struct nfsrv_descript *, NFSACL_T *, bool, bool, int *,
     int *);
+int nfsrv_dissectacl41(struct nfsrv_descript *, NFSACL_T *, bool, bool, bool,
+    int *, int *);
+int nfsrv_dissectdacl(struct nfsrv_descript *, NFSACL_T *, bool, int *,
+    int *);
+bool nfsrv_aclchoice_active(struct nfsrv_descript *, vnode_t);
+int nfsrv_putaclchoice(struct nfsrv_descript *, long);
+int nfsrv_cmpaclchoice(struct nfsrv_descript *, vnode_t, int, int *, int *);
 int nfsrv_getattrbits(struct nfsrv_descript *, nfsattrbit_t *, int *,
     int *);
 int nfsrv_getopbits(struct nfsrv_descript *, nfsopbit_t *, int *);
@@ -442,17 +449,23 @@ int nfsrv_createaclperm(vnode_t, vnode_t, struct componentname *,
     nfsattrbit_t *, NFSACL_T *, struct ucred *, NFSPROC_T *);
 extern int nfsrv_create_acl_asgiven;
 extern int nfsrv_xdacl;
+extern int nfsrv_aclchoice;
+extern int nfsrv_aclchoice_attr;
 int nfs_supportsposixacls(struct vnode *);
 
 /* nfs_commonacl.c */
 int nfsrv_dissectace(struct nfsrv_descript *, struct acl_entry *,
     bool, int *, int *);
+int nfsrv_dissectace41(struct nfsrv_descript *, struct acl_entry *,
+    bool, bool, int *, int *);
 uint32_t nfs_aceperm(acl_perm_t);
 int nfsrv_dissectposixace(struct nfsrv_descript *, struct acl_entry *,
     bool, int *, int *);
 bool nfsrv_aclhaswho(NFSACL_T *);
 int nfsrv_buildacl(struct nfsrv_descript *, NFSACL_T *, __enum_uint8(vtype),
     NFSPROC_T *);
+int nfsrv_buildacl41(struct nfsrv_descript *, NFSACL_T *,
+    __enum_uint8(vtype), bool, NFSPROC_T *);
 int nfsrv_buildposixacl(struct nfsrv_descript *, NFSACL_T *, acl_type_t);
 int nfsrv_compareacl(NFSACL_T *, NFSACL_T *);
 
@@ -780,6 +793,10 @@ int nfsrv_dscreate(struct vnode *, struct vattr *, struct vattr *,
     struct ucred *, NFSPROC_T *, struct vnode **);
 int nfsrv_updatemdsattr(struct vnode *, struct nfsvattr *, NFSPROC_T *);
 void nfsrv_killrpcs(struct nfsmount *);
+int nfsrv_aclsizeerr(struct nfsrv_descript *, struct vnode *, NFSACL_T *,
+    int);
+int nfsrv_aclfrommode(struct vnode *, NFSACL_T *, struct ucred *,
+    NFSPROC_T *);
 int nfsrv_setacl(struct vnode *,
     NFSACL_T *, acl_type_t, struct ucred *, NFSPROC_T *);
 int nfsvno_seek(struct nfsrv_descript *, struct vnode *, u_long, off_t *, int,

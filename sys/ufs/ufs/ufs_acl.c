@@ -629,10 +629,13 @@ ufs_aclcheck_nfs4(struct vop_aclcheck_args *ap, struct mount *mp)
 
 	/*
 	 * vaccess_acl_nfs4() has no notion of rights held by the owner that
-	 * an entry could cancel, so the tag would be stored and not honoured.
+	 * an entry could cancel, nor of a creator, nor of extended
+	 * attributes, so these would be stored and not honoured.
 	 */
 	for (i = 0; i < ap->a_aclp->acl_cnt; i++) {
-		if (ap->a_aclp->acl_entry[i].ae_tag == ACL_OWNER_RIGHTS)
+		if (acl_nfs4_is_extwho(&ap->a_aclp->acl_entry[i]) ||
+		    (ap->a_aclp->acl_entry[i].ae_perm &
+		    (ACL_READ_EXT_ATTRS | ACL_WRITE_EXT_ATTRS)) != 0)
 			return (EINVAL);
 	}
 
