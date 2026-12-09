@@ -31,6 +31,8 @@
 #include <fs/nfs/nfsport.h>
 
 extern int nfsrv_useacl;
+NFSD_VNET_DECLARE(uid_t, nfsrv_defaultuid);
+NFSD_VNET_DECLARE(gid_t, nfsrv_defaultgid);
 
 static int nfsrv_acemasktoperm(u_int32_t acetype, u_int32_t mask, int owner,
     __enum_uint8(vtype) type, acl_perm_t *permp);
@@ -159,10 +161,15 @@ nfsrv_dissectace41(struct nfsrv_descript *nd, struct acl_entry *acep,
 			 * A user with ACE4_IDENTIFIER_GROUP is a group of
 			 * that one member (draft-ietf-nfsv4-acls-update-06
 			 * 8.4.1, L7733-7736), which is what an entry of
-			 * the user grants and denies.
+			 * the user grants and denies.  A name that is no
+			 * group comes back as BADOWNER, or with nfsuserd
+			 * running as the default group.
 			 */
-			if (aceerr == NFSERR_BADOWNER && server &&
-			    nfsv4_strtouid(nd, name, len, &uid) == 0) {
+			if (server && (aceerr == NFSERR_BADOWNER ||
+			    (aceerr == 0 &&
+			     gid == NFSD_VNET(nfsrv_defaultgid))) &&
+			    nfsv4_strtouid(nd, name, len, &uid) == 0 &&
+			    uid != NFSD_VNET(nfsrv_defaultuid)) {
 				acep->ae_tag = ACL_USER;
 				acep->ae_id = uid;
 				aceerr = 0;
