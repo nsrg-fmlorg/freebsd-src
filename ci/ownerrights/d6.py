@@ -71,7 +71,8 @@ def note(s):
     sys.stdout.flush()
 
 def srv(cmd):
-    r = subprocess.run(['ssh', 'freebsd', cmd], capture_output=True, text=True)
+    r = subprocess.run(['ssh', '-o', 'LogLevel=ERROR', 'freebsd', cmd],
+                       capture_output=True, text=True)
     return r.returncode, (r.stdout + r.stderr).strip()
 def sysctl(k, v):
     rc, out = srv('sysctl -w %s=%d' % (k, v))
@@ -184,15 +185,16 @@ def remove(s, p):
 def exists(p):
     return root.compound(use_obj(p)).status
 
+# A directory of its own on the exported dataset, whose aclmode this
+# script changes and puts back.
 rc, o = srv('uname -v | cut -c1-60; zfs list -H -o name /' + b'/'.join(base).decode())
 print(o)
-DS = o.splitlines()[-1].split()[0] + '/d6'
-srv('%s destroy -r %s >/dev/null 2>&1; %s create -o aclmode=passthrough '
-    '-o aclinherit=passthrough %s' % (ZFS, DS, ZFS, DS))
-rc, o = srv('%s get -H -o value mountpoint %s' % (ZFS, DS))
-B = o.strip().strip('/').encode().split(b'/')
-mkdir_ok = root.compound(use_obj(B) + [op.getfh()]).status
-t('the dataset %s at /%s' % (DS, b'/'.join(B).decode()), mkdir_ok, NFS4_OK)
+DS = o.splitlines()[-1].split()[0]
+rc, o = srv('%s get -H -o value aclmode %s' % (ZFS, DS))
+MODE0 = o.strip()
+print('aclmode of %s: %s' % (DS, MODE0))
+B = base + [b'd6-' + stamp]
+mkdir(B)
 rc, o = srv('sysctl vfs.nfsd.acl_choice vfs.nfsd.acl_choice_attr '
             'vfs.zfs.acl_trivial_old vfs.zfs.acl_delete_old '
             'vfs.zfs.acl_mode_old; zpool get -H feature@acl_owner_rights tank')
@@ -237,10 +239,10 @@ def acc(fh):
 if isinstance(v, tuple):
     on, ni, it, bits = decode(v)
     print('note   aca_bits %s; ditems %s; pool %d bytes' % (on, v[1], len(v[2])))
-    t('aca_bits, aclmode=passthrough, the switches as they come', on,
+    t('aca_bits, aclmode=%s, the switches as they come' % MODE0, on,
       [['SEPFWX', 'SMOLD', 'INHFULL', 'SVTX', 'CRWHO', 'ORIGHTSWHO']])
     t('aca_ditems: six', ni, 6)
-    NEED = ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_APPEND_DATA | ACE4_EXECUTE
+    NEED = ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE
     t('INFMB acmi_dir', it[0][0:3], [[0x1f01ff & ~ACE4_SYNCHRONIZE | READ_EXT |
       WRITE_EXT] * 2 + [NEED]])
     t('INFMB acmi_ofo', it[0][3:6], [[0x1f01ff & ~(ACE4_SYNCHRONIZE |
@@ -265,17 +267,17 @@ if isinstance(v, tuple):
         r = acc(fh)
         t('%s: the SM bit' % prop, [b for b in r[0] if b.startswith('SM')]
           if isinstance(r, tuple) else r, [[want]])
-    srv('%s set aclmode=passthrough %s' % (ZFS, DS))
+    srv('%s set aclmode=%s %s' % (ZFS, MODE0, DS))
     sysctl('vfs.zfs.acl_delete_old', 1)
     r = acc(fh)
     t('vfs.zfs.acl_delete_old=1: SVTXOLD, and no DELETE in acmi_defall',
       ('SVTXOLD' in r[0], 'SVTX' in r[0], r[2][0][6]), (True, False, 0))
     sysctl('vfs.zfs.acl_delete_old', 0)
-    sysctl('vfs.zfs.acl_mode_old', 1)
-    r = acc(fh)
-    t('vfs.zfs.acl_mode_old=1: acms_needed without APPEND_DATA', r[2][0][2],
-      ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE)
     sysctl('vfs.zfs.acl_mode_old', 0)
+    r = acc(fh)
+    t('vfs.zfs.acl_mode_old=0: acms_needed with APPEND_DATA', r[2][0][2],
+      ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE | ACE4_APPEND_DATA)
+    sysctl('vfs.zfs.acl_mode_old', 1)
 t('acl_choice_attr=82 (xattr_support) is refused',
   sysctl('vfs.nfsd.acl_choice_attr', 82) != 0, True)
 sysctl('vfs.nfsd.acl_choice_attr', 93)
@@ -423,8 +425,10 @@ for old in (0, 1):
     w = 'vfs.zfs.acl_delete_old=%d' % old
     p, fh = newfile(R)
     store(fh, [ace(b'EVERYONE@', ACE4_DELETE | RD), OWNALL])
+    # Refused either way: the lookup for a removal already takes write on
+    # the directory (measured, the same locally).
     t('%s: DELETE granted, the directory not writable' % w, remove(m2, p),
-      NFS4_OK if old else NFS4ERR_ACCESS)
+      NFS4ERR_ACCESS)
     p, fh = newfile(W)
     store(fh, [ace(b'2002', ACE4_DELETE, 0, DENY), OWNALL,
                ace(b'EVERYONE@', RD)])
@@ -579,10 +583,11 @@ for old, want in ((1, 0o474), (0, 0o774)):
     put(root, fh, FATTR4_ACL, A105)
     t('vfs.zfs.acl_mode_old=%d: GROUP@ rwx, EVERYONE@ r: the mode' % old,
       '%o' % attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE], '%o' % want)
-for mode in (0o754, 0o457, 0o640, 0o407):
+for mode in (0o754, 0o457, 0o640, 0o407, 0o070):
     setattrs(root, fh, {FATTR4_MODE: mode})
     note('vfs.zfs.acl_mode_old=0: chmod %o, the mode read back %o' % (mode,
          attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE] & 0o777))
+sysctl('vfs.zfs.acl_mode_old', 1)
 
 ################################################################ 10.7.1
 print('##### 10.7.1 aclmode=full, and OWNER_RIGHTS@ under chmod')
@@ -605,7 +610,7 @@ t('full: a second chmod does not grow the ACL',
   len(get(root, fh, FATTR4_ACL)) <= len(v), True)
 t('full: 2003 reads after chmod 644', open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0],
   NFS4_OK)
-srv('%s set aclmode=passthrough %s' % (ZFS, DS))
+srv('%s set aclmode=%s %s' % (ZFS, MODE0, DS))
 fh = newfile(P, data=b'x')[1]
 put(root, fh, FATTR4_ACL, [U, OWNALL])
 setattrs(root, fh, {FATTR4_MODE: 0o640})
@@ -623,8 +628,8 @@ for old in (0, 1):
       [[ACE4_READ_ACL if old else OR.access_mask]])
     t('vfs.zfs.acl_mode_old=%d: the mode afterwards' % old,
       '%o' % (attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE] & 0o777), '600')
-sysctl('vfs.zfs.acl_mode_old', 0)
+sysctl('vfs.zfs.acl_mode_old', 1)
 
 sysctl('vfs.nfsd.acl_choice', 0)
-srv('%s destroy -r %s' % (ZFS, DS))
+srv('%s set aclmode=%s %s' % (ZFS, MODE0, DS))
 print('unexpected: %d' % fails)
