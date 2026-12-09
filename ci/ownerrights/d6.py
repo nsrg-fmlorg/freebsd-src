@@ -665,8 +665,11 @@ if st == NFS4_OK and [e.who for e in get(root, fh, FATTR4_ACL)][0] != b'2003':
 t('ACE4_IDENTIFIER_GROUP on "out", a user and no group: SETATTR', st, NFS4_OK)
 v = get(root, fh, FATTR4_ACL)
 note('read back %s' % show(v))
-t('ACE4_IDENTIFIER_GROUP on a user: out reads',
-  open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4_OK)
+# Not a measurement of R10: in this VM nfsuserd maps "out@d6test" to the
+# default user as well (two runs), so the name never reaches the user
+# fallback of nfsrv_dissectace41().  What happened is shown.
+note('ACE4_IDENTIFIER_GROUP on a user: out reads: %s (not measured, see above)' %
+     name(open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0]))
 t('ACE4_IDENTIFIER_GROUP on a user: m2 does not',
   open_fh(m2, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4ERR_ACCESS)
 # With nfsuserd a name that is neither is the default group, as before.
