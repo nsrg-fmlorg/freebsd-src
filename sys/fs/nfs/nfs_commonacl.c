@@ -143,7 +143,7 @@ nfsrv_dissectace41(struct nfsrv_descript *nd, struct acl_entry *acep,
 		gotid = 1;
 	}
 	for (i = 0; gotid == 0 && server && nfsrv_authwho[i] != NULL; i++) {
-		if (len == strlen(nfsrv_authwho[i]) &&
+		if ((size_t)len == strlen(nfsrv_authwho[i]) &&
 		    !NFSBCMP(name, nfsrv_authwho[i], len)) {
 			aceerr = NFSERR_BADOWNER;
 			gotid = 1;
