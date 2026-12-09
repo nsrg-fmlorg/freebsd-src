@@ -162,6 +162,7 @@
 #define	_PC_CLONE_BLKSIZE	69
 #define	_PC_CASE_INSENSITIVE	70
 #define	_PC_ACL_NFS4X		71	/* tentative; see ACL_TYPE_NFS4X */
+#define	_PC_ACL_NFS4_CHOICE	72	/* tentative; see ACL_NFS4C_VALID */
 #endif
 
 /* From OpenSolaris, used by SEEK_DATA/SEEK_HOLE. */

@@ -1333,13 +1333,16 @@ SYSCTL_INT(_vfs, OID_AUTO, acl_nfs4_extwho, CTLFLAG_RW,
 /*
  * Is the who of this entry a special identifier that is not in the list
  * of RFC 8881 6.2.1.5?  Of those, struct acl has a tag for OWNER@, GROUP@
- * and EVERYONE@; the only one from elsewhere so far is ACL_OWNER_RIGHTS.
+ * and EVERYONE@; from elsewhere there are ACL_OWNER_RIGHTS and the two
+ * ACL_CREATOR_* (draft-ietf-nfsv4-acls-update-06 8.4.3).
  */
 bool
 acl_nfs4_is_extwho(const struct acl_entry *entry)
 {
 
-	return (entry->ae_tag == ACL_OWNER_RIGHTS);
+	return (entry->ae_tag == ACL_OWNER_RIGHTS ||
+	    entry->ae_tag == ACL_CREATOR_OWNER ||
+	    entry->ae_tag == ACL_CREATOR_GROUP);
 }
 
 bool
@@ -1452,6 +1455,18 @@ acl_nfs4_check(const struct acl *aclp, int is_directory)
 		case ACL_GROUP_OBJ:
 		case ACL_EVERYONE:
 			if (entry->ae_id != ACL_UNDEFINED_ID)
+				return (EINVAL);
+			break;
+
+		case ACL_CREATOR_OWNER:
+		case ACL_CREATOR_GROUP:
+			/*
+			 * Only in an inherit-only entry, which only a
+			 * directory may have (draft-ietf-nfsv4-acls-update-06
+			 * 8.4.3, L8018).
+			 */
+			if (entry->ae_id != ACL_UNDEFINED_ID ||
+			    !(entry->ae_flags & ACL_ENTRY_INHERIT_ONLY))
 				return (EINVAL);
 			break;
 
