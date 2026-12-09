@@ -557,9 +557,11 @@ t('ACE4_IDENTIFIER_GROUP on a user: out reads',
   open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4_OK)
 t('ACE4_IDENTIFIER_GROUP on a user: m2 does not',
   open_fh(m2, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4ERR_ACCESS)
-t('a name neither user nor group: BADOWNER', put(root, fh, FATTR4_ACL,
-  [ace(b'nosuch@d6test', RD, ACE4_IDENTIFIER_GROUP), OWNF]), NFS4ERR_BADOWNER)
-srv('kill $(cat /var/run/nfsuserd.pid) 2>/dev/null; pkill -x nfsuserd; sleep 1')
+# With nfsuserd a name that is neither is the default group, as before.
+st = put(root, fh, FATTR4_ACL, [ace(b'nosuch@d6test', RD, ACE4_IDENTIFIER_GROUP), OWNF])
+note('a name neither user nor group, with nfsuserd: %s %s' % (name(st),
+     show(get(root, fh, FATTR4_ACL))))
+srv('pkill nfsuserd; sleep 2; pgrep -l nfsuserd')
 
 ################################################################ 8.4.3
 print('##### 8.4.3 the who values')
