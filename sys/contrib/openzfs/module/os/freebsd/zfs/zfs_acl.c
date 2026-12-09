@@ -139,13 +139,17 @@ int zfs_acl_trivial_old = 0;
 int zfs_acl_delete_old = 0;
 
 /*
- * draft-ietf-nfsv4-acls-update-06 10.5: the rwx bits of the mode computed
- * from the ACL by that procedure, and OWNER_RIGHTS@ left as it is by a
- * chmod (10.7.1, L9091).  1 brings back the computation of
- * zfs_mode_compute() alone, and the chmod that takes the rwx bits from
- * OWNER_RIGHTS@, which that computation counts as OWNER@.
+ * draft-ietf-nfsv4-acls-update-06 10.5 with 0: the rwx bits of the mode
+ * computed from the ACL by that procedure, and OWNER_RIGHTS@ left as it is
+ * by a chmod (10.7.1, L9091).  1, the default, keeps the computation of
+ * zfs_mode_compute() and the chmod that takes the rwx bits from
+ * OWNER_RIGHTS@, which that computation counts as OWNER@.  The draft's
+ * procedure does not give back what a chmod set when the owner or the
+ * group has less than those after it: on the ACL a chmod makes here, 070
+ * reads back as 000 and 457 as 444, where RFC 8881 6.4.1.1 has the mode
+ * read back as set.
  */
-int zfs_acl_mode_old = 0;
+int zfs_acl_mode_old = 1;
 
 static uint16_t
 zfs_ace_v0_get_type(void *acep)
