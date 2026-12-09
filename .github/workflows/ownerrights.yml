@@ -126,7 +126,7 @@ jobs:
       - name: The switches as the version before
         run: |
           ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1'
-          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
+          ssh freebsd 'kldload -n zfs; kldstat -v | grep -E "zfs|^ *[0-9]+ " | head; sysctl -a | grep -E "zfs\.acl|nfsd\.acl"; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
       - name: On the machine itself
         continue-on-error: true
         timeout-minutes: 15
