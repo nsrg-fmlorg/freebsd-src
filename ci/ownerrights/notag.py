@@ -5,7 +5,9 @@ stands for an NFS server older than its file system."""
 import sys
 s = open(sys.argv[1]).read()
 for old, new in (
-    ('\t\tcase ACL_OWNER_RIGHTS:\n\t\tcase ACL_USER:\n', '\t\tcase ACL_USER:\n'),
+    ('\t\tcase ACL_EVERYONE:\n\t\tcase ACL_OWNER_RIGHTS:\n'
+     '\t\tcase ACL_CREATOR_OWNER:\n',
+     '\t\tcase ACL_EVERYONE:\n\t\tcase ACL_CREATOR_OWNER:\n'),
     ('\t\tcase ACL_OWNER_RIGHTS:\n'
      '\t\t\t/* draft-ietf-nfsv4-acls-update-06 8.4.3 */\n'
      '\t\t\tisowner = 1;\n'

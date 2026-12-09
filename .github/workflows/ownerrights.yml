@@ -9,6 +9,12 @@ name: ownerrights
 # measurements of that version done again (the control):
 #	vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1
 # The steps named "xdacl" measure the switches as they come and the rest.
+#
+# Of draft-ietf-nfsv4-acls-update-06's rest, the switches that change what
+# was there are set back for all of the above as well:
+#	vfs.zfs.acl_draft_masks=0 vfs.zfs.acl_delete_svtxold=1
+# and the steps named "draft-06" measure them as they come.  The last step
+# fails the job on any measurement not as expected or not finished.
 on:
   workflow_dispatch:
 concurrency:
@@ -118,7 +124,9 @@ jobs:
       - name: Boot the built kernel
         run: sh ci/ownerrights/boot.sh kernel.or 2>&1 | tee out/boot-or.txt
       - name: The switches as the version before
-        run: ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1'
+        run: |
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1'
+          ssh freebsd 'sysctl vfs.zfs.acl_draft_masks=0 vfs.zfs.acl_delete_svtxold=1'
       - name: On the machine itself
         continue-on-error: true
         timeout-minutes: 15
@@ -203,6 +211,35 @@ jobs:
             done
           done
           ssh freebsd 'sysctl vfs.nfsd.xdacl=0'
+      - name: draft-06, the switches as they come
+        run: |
+          ssh freebsd 'sysctl vfs.zfs.acl_draft_masks=1 vfs.zfs.acl_delete_svtxold=0 vfs.zfs.acl_draft_mode=0'
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=0 vfs.nfsd.acl_choice=0'
+      - name: draft-06, on the machine itself
+        id: d6local
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/t-d6-local.sh' 2>&1 | tee out/d6-local.txt
+          ssh freebsd 'sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-d6.txt 2> out/regress-d6.err || true
+          echo "--- tests/sys/acl, release against built with the draft-06 switches as they come"
+          diff -u out/regress-stock.txt out/regress-d6.txt | tee out/regress-d6.diff && echo "regress: the same" || true
+      - name: draft-06, by pynfs
+        id: d6pynfs
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          sh ci/ownerrights/pynfs.sh "$PWD/out"
+          cp ci/ownerrights/d6.py ci/ownerrights/xdacl.py "$HOME/pynfs/nfs4.1/"
+          cp ci/ownerrights/d6_40.py "$HOME/pynfs/nfs4.0/"
+          rc=0
+          (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./d6.py /tank/s) 2>&1 | tee out/d6.txt || rc=1
+          (cd "$HOME/pynfs/nfs4.0" && timeout 120 python3 ./d6_40.py /tank/s) 2>&1 | tee out/d6-40.txt || rc=1
+          (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./xdacl.py /tank/s) 2>&1 | tee out/xdacl-d6.txt || rc=1
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
+          exit $rc
       - name: Boot the kernel whose NFS code has no who for the tag
         run: sh ci/ownerrights/boot.sh kernel.nt 2>&1 | tee out/boot-nt.txt
       - name: An ACL with an entry the server cannot name
@@ -255,6 +292,26 @@ jobs:
           sleep 2
           sh ci/ownerrights/t-nfs-linux-old.sh "$PWD/out" || true
           pkill -f -- '-L 2049:127.0.0.1:2049' || true
+      - name: Verdict
+        if: always()
+        env:
+          OUTCOMES: >-
+            d6local=${{ steps.d6local.outcome }}
+            d6pynfs=${{ steps.d6pynfs.outcome }}
+        run: |
+          bad=0
+          for o in $OUTCOMES; do
+            case $o in *=success) ;; *) echo "step not finished well: $o"; bad=1;; esac
+          done
+          for f in xdacl xdacl40 d6 d6-40 xdacl-d6; do
+            l=$(grep '^unexpected: ' out/$f.txt 2>/dev/null | tail -1)
+            echo "$f: ${l:-no result}"
+            [ "$l" = "unexpected: 0" ] || bad=1
+          done
+          for f in control regress; do
+            if [ -s out/$f.diff ] || [ ! -e out/$f.diff ]; then echo "$f: differs or missing"; bad=1; else echo "$f: the same"; fi
+          done
+          exit $bad
       - name: Kernel messages
         if: always()
         run: |
