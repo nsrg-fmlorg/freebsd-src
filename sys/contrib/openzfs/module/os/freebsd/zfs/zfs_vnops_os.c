@@ -4198,11 +4198,11 @@ zfs_pathconf(vnode_t *vp, int cmd, ulong_t *valp, cred_t *cr,
 			return (error);
 		*valp = 0;
 		if (zfsvfs->z_acl_type == ZFS_ACLTYPE_NFSV4) {
-			*valp = ACL_NFS4C_VALID | (zfs_acl_delete_svtxold ?
+			*valp = ACL_NFS4C_VALID | (zfs_acl_delete_old ?
 			    ACL_NFS4C_SVTXOLD : ACL_NFS4C_SVTX);
-			if (zfs_acl_draft_masks && !zfs_acl_delete_svtxold)
+			if (!zfs_acl_trivial_old)
 				*valp |= ACL_NFS4C_DRAFTMASKS;
-			if (zfs_acl_draft_mode)
+			if (!zfs_acl_mode_old)
 				*valp |= ACL_NFS4C_DRAFTMODE;
 			if (spa_feature_is_enabled(dmu_objset_spa(zfsvfs->z_os),
 			    SPA_FEATURE_ACL_OWNER_RIGHTS))
