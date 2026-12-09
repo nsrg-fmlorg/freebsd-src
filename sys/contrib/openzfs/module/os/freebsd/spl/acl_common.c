@@ -1653,12 +1653,6 @@ acl_trivial_create(mode_t mode, boolean_t isdir, ace_t **acl, int *count)
  * have read_acl denied, and write_owner/write_acl/write_attributes
  * can only be owner@ entry.
  */
-#if defined(_KERNEL)
-/* In zfs_acl.c. */
-extern int zfs_acl_draft_masks;
-extern int zfs_acl_delete_svtxold;
-#endif
-
 int
 ace_trivial_common(void *acep, int aclcnt,
     uintptr_t (*walk)(void *, uintptr_t, int aclcnt,
@@ -1699,20 +1693,10 @@ ace_trivial_common(void *acep, int aclcnt,
 			return (1);
 
 		/*
-		 * Delete permissions are never set by default, but for the
-		 * DELETE that zfs_acl_draft_masks puts in an ALLOW ACE made
-		 * from the mode.
+		 * Delete permissions are never set by default
 		 */
-		if (mask & ACE_DELETE_CHILD)
+		if (mask & (ACE_DELETE|ACE_DELETE_CHILD))
 			return (1);
-#if defined(_KERNEL)
-		if ((mask & ACE_DELETE) && !(type == ACE_ACCESS_ALLOWED_ACE_TYPE &&
-		    zfs_acl_draft_masks && !zfs_acl_delete_svtxold))
-			return (1);
-#else
-		if (mask & ACE_DELETE)
-			return (1);
-#endif
 		/*
 		 * only allow owner@ to have
 		 * write_acl/write_owner/write_attributes/write_xattr/

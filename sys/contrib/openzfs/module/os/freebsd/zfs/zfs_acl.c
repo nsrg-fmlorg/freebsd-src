@@ -120,14 +120,15 @@
 
 /*
  * draft-ietf-nfsv4-acls-update-06 6.3 (L3309-3354): an ALLOW ACE made from
- * the three mode bits of a who also has ACE4_DELETE, and ACE4_READ_EXT_ATTRS
- * when it has the read bit.  ACE4_READ_ATTRIBUTES and ACE4_READ_ACL are in
- * every such ACE already (acl_trivial_access_masks()).  DELETE on the
- * object takes nothing from the directory under the deletion rule of 8.3.20
- * (zfs_acl_delete_svtxold off); with that set, DELETE alone lets anyone
- * delete, so these are not added then either.  0 makes the ACEs as before.
+ * the three mode bits of a who has ACE4_READ_EXT_ATTRS when it has the read
+ * bit; ACE4_READ_ATTRIBUTES and ACE4_READ_ACL it has already
+ * (acl_trivial_access_masks()).  ACE4_DELETE (L3343) is not added: a kernel
+ * that deletes by RFC 8881 6.2.1.3.2, as this one does with
+ * zfs_acl_delete_old, would let anyone delete such a file whatever the
+ * directory says, and under 8.3.20 a DELETE not mentioned is allowed
+ * anyway (acmi_defall of ACL_Choice says so).  1 makes the ACEs as before.
  */
-int zfs_acl_draft_masks = 1;
+int zfs_acl_trivial_old = 0;
 
 /*
  * draft-ietf-nfsv4-acls-update-06 8.3.20: deleting takes the directory's
@@ -135,15 +136,16 @@ int zfs_acl_draft_masks = 1;
  * back RFC 8881 6.2.1.3.2, where either is enough (ACC4BN_SVTXOLD), which
  * the draft says SHOULD NOT be implemented (L7273).
  */
-int zfs_acl_delete_svtxold = 0;
+int zfs_acl_delete_old = 0;
 
 /*
- * draft-ietf-nfsv4-acls-update-06 10.5: 1 computes the rwx bits of the mode
- * from the ACL by that procedure; 0, the default, as before.  The draft's
- * procedure does not give back the mode a chmod set through 10.7.3, so it
- * is not the default.
+ * draft-ietf-nfsv4-acls-update-06 10.5: the rwx bits of the mode computed
+ * from the ACL by that procedure, and OWNER_RIGHTS@ left as it is by a
+ * chmod (10.7.1, L9091).  1 brings back the computation of
+ * zfs_mode_compute() alone, and the chmod that takes the rwx bits from
+ * OWNER_RIGHTS@, which that computation counts as OWNER@.
  */
-int zfs_acl_draft_mode = 0;
+int zfs_acl_mode_old = 0;
 
 static uint16_t
 zfs_ace_v0_get_type(void *acep)
@@ -940,9 +942,10 @@ zfs_set_ace(zfs_acl_t *aclp, void *acep, uint32_t access_mask,
 
 /*
  * The rwx bits of the mode by draft-ietf-nfsv4-acls-update-06 10.5
- * (L8741-8852), for zfs_acl_draft_mode.  Named users and groups are not
- * counted, which the draft leaves to the server (L8780).  OWNER_RIGHTS@
- * counts as OWNER@, as it matches as OWNER@ (8.4.3).
+ * (L8741-8852), unless zfs_acl_mode_old.  Named users and groups are not
+ * counted, which the draft leaves to the server (L8780), and neither is
+ * OWNER_RIGHTS@, which is none of the three the procedure names; a chmod
+ * leaves it as it is (zfs_acl_chmod()).
  */
 static mode_t
 zfs_mode_compute_draft(zfs_acl_t *aclp)
@@ -967,7 +970,7 @@ zfs_mode_compute_draft(zfs_acl_t *aclp)
 	while ((acep = zfs_acl_next_ace(aclp, acep, &who,
 	    &access_mask, &iflags, &type))) {
 		if (!zfs_acl_valid_ace_type(type, iflags) ||
-		    (iflags & ACE_INHERIT_ONLY_ACE) ||
+		    (iflags & (ACE_INHERIT_ONLY_ACE|ACE_OWNER_RIGHTS)) ||
 		    (type != ALLOW && type != DENY))
 			continue;
 		entry_type = (iflags & ACE_TYPE_FLAGS);
@@ -1175,7 +1178,7 @@ zfs_mode_compute(uint64_t fmode, zfs_acl_t *aclp,
 	else
 		*pflags |= ZFS_NO_EXECS_DENIED;
 
-	if (zfs_acl_draft_mode) {
+	if (!zfs_acl_mode_old) {
 		mode &= ~(S_IRWXU | S_IRWXG | S_IRWXO);
 		mode |= zfs_mode_compute_draft(aclp);
 		/* ZFS_NO_EXECS_DENIED only lets a check be skipped. */
@@ -1460,7 +1463,8 @@ zfs_aclset_common(znode_t *zp, zfs_acl_t *aclp, cred_t *cr, dmu_tx_t *tx)
 }
 
 /*
- * The ALLOW masks made from a mode, with what zfs_acl_draft_masks adds.
+ * The ALLOW masks made from a mode, with what zfs_acl_trivial_old leaves
+ * out.
  */
 static void
 zfs_acl_mode_masks(uint64_t mode, boolean_t isdir, trivial_acl_t *masks)
@@ -1469,16 +1473,13 @@ zfs_acl_mode_masks(uint64_t mode, boolean_t isdir, trivial_acl_t *masks)
 	int i;
 
 	acl_trivial_access_masks((mode_t)mode, isdir, masks);
-	if (!zfs_acl_draft_masks || zfs_acl_delete_svtxold)
+	if (zfs_acl_trivial_old)
 		return;
 	m[0] = &masks->allow0;
 	m[1] = &masks->owner;
 	m[2] = &masks->group;
 	m[3] = &masks->everyone;
 	for (i = 0; i < 4; i++) {
-		if (i == 0 && *m[i] == 0)
-			continue;
-		*m[i] |= ACE_DELETE;
 		if (*m[i] & ACE_READ_DATA)
 			*m[i] |= ACE_READ_EXT_ATTRS;
 	}
@@ -1649,12 +1650,14 @@ zfs_acl_chmod(vtype_t vtype, uint64_t mode, boolean_t split, boolean_t trim,
 		 * the effect of the other special values unmodified (L9091).
 		 * If it went here, a chmod by root or by a holder of
 		 * write_acl would hand the owner the cancelled rights back.
-		 * It used to give up the rwx bits here, as it counts as
-		 * OWNER@ in the mode computed from the ACL; that modified it,
-		 * and an ACE that gave the owner more than the mode was cut
-		 * down by every chmod.  The mode now shows what it gives.
+		 * The mode of 10.5 does not count it.  With
+		 * zfs_acl_mode_old the mode counts it as OWNER@, which
+		 * RFC 8881 6.4.1.1 requires to equal the mode set, so it
+		 * gives up the bits of the mode, as before.
 		 */
 		if (iflags & ACE_OWNER_RIGHTS) {
+			if (zfs_acl_mode_old && !(iflags & ACE_INHERIT_ONLY_ACE))
+				access_mask &= ~OGE_CLEAR;
 			owner_rights = B_TRUE;
 		} else if (discard) {
 			if (entry_type != ACE_OWNER &&
@@ -3110,7 +3113,7 @@ zfs_zaccess_delete(znode_t *dzp, znode_t *zp, cred_t *cr, zidmap_t *mnt_ns)
 	 * default this file system chooses is to allow (L7372-7378, reported
 	 * in acmi_defall of ACL_Choice).  Then the directory, as before.
 	 */
-	if (!zfs_acl_delete_svtxold) {
+	if (!zfs_acl_delete_old) {
 		zp_error = zfs_zaccess_common(zp, ACE_DELETE, &zp_working_mode,
 		    &zpcheck_privs, B_FALSE, cr);
 		if (zp_error != 0 && zp_error != -1) {
@@ -3246,11 +3249,12 @@ zfs_zaccess_rename(znode_t *sdzp, znode_t *szp, znode_t *tdzp,
 	return (error);
 }
 
-ZFS_MODULE_PARAM(zfs, zfs_, acl_draft_masks, INT, ZMOD_RW,
-	"Give ACEs made from the mode DELETE and READ_EXT_ATTRS "
+ZFS_MODULE_PARAM(zfs, zfs_, acl_trivial_old, INT, ZMOD_RW,
+	"ACEs made from the mode without READ_EXT_ATTRS "
 	"(draft-ietf-nfsv4-acls-update-06 6.3)");
-ZFS_MODULE_PARAM(zfs, zfs_, acl_delete_svtxold, INT, ZMOD_RW,
+ZFS_MODULE_PARAM(zfs, zfs_, acl_delete_old, INT, ZMOD_RW,
 	"Let DELETE on the object alone allow deletion (RFC 8881 6.2.1.3.2) "
 	"instead of the directory check and DELETE both");
-ZFS_MODULE_PARAM(zfs, zfs_, acl_draft_mode, INT, ZMOD_RW,
-	"Compute the mode from the ACL by draft-ietf-nfsv4-acls-update-06 10.5");
+ZFS_MODULE_PARAM(zfs, zfs_, acl_mode_old, INT, ZMOD_RW,
+	"Compute the mode from the ACL as before, not by "
+	"draft-ietf-nfsv4-acls-update-06 10.5");
