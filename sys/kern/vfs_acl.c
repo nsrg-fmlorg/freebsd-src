@@ -152,6 +152,8 @@ acl_copyin(const void *user_acl, struct acl *kernel_acl, acl_type_t type)
 		error = copyin(user_acl, kernel_acl, sizeof(*kernel_acl));
 		if (kernel_acl->acl_maxcnt != ACL_MAX_ENTRIES)
 			return (EINVAL);
+		/* The kernel's own; see ACL_NFS4_FLAGS in sys/acl.h. */
+		ACL_NFS4_FLAGS(kernel_acl) = 0;
 	}
 
 	return (error);
@@ -281,8 +283,10 @@ vacl_get_acl(struct thread *td, struct vnode *vp, acl_type_t type,
 out:
 #endif
 	VOP_UNLOCK(vp);
-	if (error == 0)
+	if (error == 0) {
+		ACL_NFS4_FLAGS(inkernelacl) = 0;
 		error = acl_copyout(inkernelacl, aclp, type);
+	}
 	acl_free(inkernelacl);
 	return (error);
 }

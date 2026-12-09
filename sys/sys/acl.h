@@ -119,7 +119,10 @@ typedef struct acl_entry	*acl_entry_t;
 struct acl {
 	unsigned int		acl_maxcnt;
 	unsigned int		acl_cnt;
-	/* Will be required e.g. to implement NFSv4.1 ACL inheritance. */
+	/*
+	 * Inside the kernel acl_spare[0] carries the NFSv4.1 ACL flags,
+	 * ACL_NFS4_FLAGS below; the system calls clear it both ways.
+	 */
 	int			acl_spare[4];
 	struct acl_entry	acl_entry[ACL_MAX_ENTRIES];
 };
@@ -174,6 +177,14 @@ typedef void *acl_t;
  * ACLs only.  The who value is from an Internet-Draft and may still change.
  */
 #define	ACL_OWNER_RIGHTS	0x00000080
+/*
+ * CREATOR_OWNER@ and CREATOR_GROUP@, draft-ietf-nfsv4-acls-update-06 8.4.3
+ * (L8010-8024): only in an inherit-only entry; on inheritance the file
+ * system puts the creator's user or group in their place.  NFSv4 ACLs only,
+ * tentative as above.
+ */
+#define	ACL_CREATOR_OWNER	0x00000100
+#define	ACL_CREATOR_GROUP	0x00000200
 
 /*
  * Possible valid values for ae_entry_type field, valid only for NFSv4 ACLs.
@@ -248,7 +259,17 @@ typedef void *acl_t;
 #define	ACL_WRITE_SET		(ACL_WRITE_DATA | ACL_APPEND_DATA | \
     ACL_WRITE_NAMED_ATTRS | ACL_WRITE_ATTRIBUTES)
 
-#define	ACL_NFS4_PERM_BITS	ACL_FULL_SET
+/*
+ * ACE4_READ_EXT_ATTRS, ACE4_WRITE_EXT_ATTRS (draft-ietf-nfsv4-acls-update-06
+ * 8.3.1, L4730-4731; 8.3.6, 8.3.8): extended attributes, extattr(2) and
+ * the NFSv4.2 xattr operations.  Not in ACL_FULL_SET, whose text form
+ * stays what it was.  Tentative as the draft.
+ */
+#define	ACL_READ_EXT_ATTRS	0x00010000
+#define	ACL_WRITE_EXT_ATTRS	0x00020000
+
+#define	ACL_NFS4_PERM_BITS	(ACL_FULL_SET | ACL_READ_EXT_ATTRS | \
+    ACL_WRITE_EXT_ATTRS)
 
 /*
  * Possible entry_id values for acl_get_entry(3).
@@ -271,6 +292,45 @@ typedef void *acl_t;
     ACL_ENTRY_DIRECTORY_INHERIT | ACL_ENTRY_NO_PROPAGATE_INHERIT | \
     ACL_ENTRY_INHERIT_ONLY | ACL_ENTRY_SUCCESSFUL_ACCESS | \
     ACL_ENTRY_FAILED_ACCESS | ACL_ENTRY_INHERITED)
+
+/*
+ * The aclflag4 of an NFSv4.1 ACL (RFC 8881 6.4.3.2; ACL4_AUTO_INHERIT,
+ * ACL4_PROTECTED and ACL4_DEFAULTED are 0x1, 0x2 and 0x4 there), in
+ * acl_spare[0] of an ACL_TYPE_NFS4 or ACL_TYPE_NFS4X ACL inside the kernel.
+ * Without ACL_NFS4F_VALID the ACL says nothing about them: a file system
+ * leaves its own flags as they are on a set, and fills them in on a get.
+ */
+#if defined(_KERNEL)
+#define	ACL_NFS4_FLAGS(aclp)		((aclp)->acl_spare[0])
+#define	ACL_NFS4F_AUTO_INHERIT		0x00000001
+#define	ACL_NFS4F_PROTECTED		0x00000002
+#define	ACL_NFS4F_DEFAULTED		0x00000004
+#define	ACL_NFS4F_BITS			(ACL_NFS4F_AUTO_INHERIT | \
+    ACL_NFS4F_PROTECTED | ACL_NFS4F_DEFAULTED)
+#define	ACL_NFS4F_VALID			0x40000000
+/*
+ * Without ACL_NFS4F_VALID: the ACL was set through the NFSv4 acl
+ * attribute, which sets ACL4_PROTECTED (RFC 8881 6.4.3.2,
+ * draft-ietf-nfsv4-acls-update-06 8.2.3, L4621).
+ */
+#define	ACL_NFS4F_ACLATTR		0x20000000
+
+/*
+ * What _PC_ACL_NFS4_CHOICE answers: the choices of
+ * draft-ietf-nfsv4-acls-update-06 that the file system made, for the
+ * ACL_Choice attribute of the NFS server.  Tentative.
+ */
+#define	ACL_NFS4C_VALID			0x00000001
+#define	ACL_NFS4C_SVTX			0x00000002	/* 8.3.20 */
+#define	ACL_NFS4C_SVTXOLD		0x00000004	/* RFC 8881 6.2.1.3.2 */
+#define	ACL_NFS4C_DRAFTMASKS		0x00000008	/* 6.3 */
+#define	ACL_NFS4C_DRAFTMODE		0x00000010	/* 10.5 */
+#define	ACL_NFS4C_ORIGHTS		0x00000020	/* OWNER_RIGHTS@ */
+#define	ACL_NFS4C_CREATOR		0x00000040	/* CREATOR_*@ */
+#define	ACL_NFS4C_SMJUST3		0x00000100	/* 10.7.1 */
+#define	ACL_NFS4C_SMOLD			0x00000200
+#define	ACL_NFS4C_SMFULL		0x00000400
+#endif
 
 /*
  * Undefined value in ae_id field.  ae_id should be set to this value

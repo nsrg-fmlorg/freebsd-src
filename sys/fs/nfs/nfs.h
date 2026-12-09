@@ -421,7 +421,20 @@ typedef struct {
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV42_2;			\
 	if (((n)->nd_flag & ND_NFSV41) != 0 && nfsrv_xdacl != 0)	\
 		(b)->bits[2] |= NFSATTRBM_XDACL;			\
+	if (((n)->nd_flag & ND_NFSV41) != 0)				\
+		(b)->bits[2] |= NFSATTRBM_ACLCHOICE;			\
 } while (0)
+
+/*
+ * The ACL_Choice attribute (nfsproto.h), a number in the third word that
+ * vfs.nfsd.acl_choice_attr chooses; nothing while vfs.nfsd.acl_choice is
+ * not set.  The sysctl keeps the number off those the server knows.
+ */
+#define	NFSATTRBM_ACLCHOICE						\
+	(nfsrv_aclchoice != 0 ? 1U << (nfsrv_aclchoice_attr - 64) : 0)
+#define	NFSISACLCHOICE_ATTRBIT(n, p)					\
+	(nfsrv_aclchoice != 0 && (p) == nfsrv_aclchoice_attr &&		\
+	 ((n)->nd_flag & ND_NFSV41) != 0)
 
 #define	NFSISSET_ATTRBIT(b, p)	((b)->bits[(p) / 32] & (1 << ((p) % 32)))
 #define	NFSSETBIT_ATTRBIT(b, p)	((b)->bits[(p) / 32] |= (1 << ((p) % 32)))
@@ -440,6 +453,7 @@ typedef struct {
 } while (0)
 
 #define	NFSCLRNOTFILLABLE_ATTRBIT(b, n) do { 				\
+	uint32_t _ac = (b)->bits[2] & NFSATTRBM_ACLCHOICE;		\
 	uint32_t _xd = (b)->bits[2] & NFSATTRBM_XDACL;		\
 	(b)->bits[0] &= NFSATTRBIT_SUPP0;	 			\
 	(b)->bits[1] &= NFSATTRBIT_SUPP1;				\
@@ -452,6 +466,8 @@ typedef struct {
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV42_2;			\
 	if (((n)->nd_flag & ND_NFSV41) != 0 && nfsrv_xdacl != 0)	\
 		(b)->bits[2] |= _xd;				\
+	if (((n)->nd_flag & ND_NFSV41) != 0)				\
+		(b)->bits[2] |= _ac;				\
 } while (0)
 
 #define	NFSCLRNOTSETABLE_ATTRBIT(b, n) do { 				\
@@ -459,8 +475,10 @@ typedef struct {
 	(b)->bits[0] &= NFSATTRBIT_SETABLE0;	 			\
 	(b)->bits[1] &= NFSATTRBIT_SETABLE1;				\
 	(b)->bits[2] &= NFSATTRBIT_SETABLE2;				\
-	if (((n)->nd_flag & ND_NFSV41) == 0)				\
+	if (((n)->nd_flag & ND_NFSV41) == 0) {				\
+		(b)->bits[1] &= ~NFSATTRBIT_NFSV41_1;			\
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV41_2;			\
+	}								\
 	if (((n)->nd_flag & ND_NFSV42) == 0)				\
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV42_2;			\
 	if (((n)->nd_flag & ND_NFSV41) != 0 && nfsrv_xdacl != 0)	\
