@@ -126,7 +126,7 @@ jobs:
       - name: The switches as the version before
         run: |
           ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1'
-          ssh freebsd 'sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
+          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
       - name: On the machine itself
         continue-on-error: true
         timeout-minutes: 15
@@ -213,7 +213,7 @@ jobs:
           ssh freebsd 'sysctl vfs.nfsd.xdacl=0'
       - name: draft-06, the switches as they come
         run: |
-          ssh freebsd 'sysctl vfs.zfs.acl_trivial_old=0 vfs.zfs.acl_delete_old=0 vfs.zfs.acl_mode_old=0'
+          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=0 vfs.zfs.acl_delete_old=0 vfs.zfs.acl_mode_old=0'
           ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=0 vfs.nfsd.acl_choice=0'
       - name: draft-06, on the machine itself
         id: d6local
@@ -243,7 +243,7 @@ jobs:
       - name: Boot the kernel whose NFS code has no who for the tag
         run: |
           sh ci/ownerrights/boot.sh kernel.nt 2>&1 | tee out/boot-nt.txt
-          ssh freebsd 'sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
+          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
       - name: An ACL with an entry the server cannot name
         continue-on-error: true
         timeout-minutes: 10
@@ -265,7 +265,7 @@ jobs:
       - name: Boot the kernel whose client does not know the who
         run: |
           sh ci/ownerrights/boot.sh kernel.so 2>&1 | tee out/boot-so.txt
-          ssh freebsd 'sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
+          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
       - name: The FreeBSD client that does not know the who
         continue-on-error: true
         timeout-minutes: 30
