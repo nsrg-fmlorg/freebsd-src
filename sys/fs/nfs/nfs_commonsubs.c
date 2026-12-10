@@ -1352,7 +1352,11 @@ nfsrv_aclchoicewords(long choice, uint32_t *w)
 	 * computed from an ACL (zfs_mode_compute(), or 10.5 with
 	 * DRAFTMODE).  acmi_defall: DELETE, which deletion under 8.3.20
 	 * allows unless denied (L7372-7378); nothing else is allowed here
-	 * without an ACE to whoever is not the owner.  acmi_defown: what
+	 * without an ACE to whoever is not the owner: the implicit rights of
+	 * zfs_zaccess() (READ_ATTRIBUTES, READ_ACL) are the owner's alone,
+	 * and SYNCHRONIZE, unmentioned, is refused by zfs_zaccess_common()
+	 * and then needs privilege.  The measurements of d6.py check this
+	 * value against what such a user is let do.  acmi_defown: what
 	 * OWNER_RIGHTS@ takes away, READ_ACL and WRITE_ACL (8.4.3,
 	 * L8079-8090); what else the owner holds without an ACE,
 	 * READ_ATTRIBUTES, WRITE_ATTRIBUTES and WRITE_OWNER, is not in it.
