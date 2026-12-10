@@ -165,7 +165,7 @@ jobs:
         timeout-minutes: 15
         run: |
           scp -q ci/ownerrights/v3/t-v3.sh ci/ownerrights/v3/users-nb.sh netbsd:/var/tmp/
-          ssh netbsd 'sh /var/tmp/users-nb.sh; mkdir -p /mnt/v3 && mount_nfs -3 -T 10.0.2.2:/tank/s /mnt/v3 && sh /var/tmp/t-v3.sh /mnt/v3 nb; umount /mnt/v3' 2>&1 | tee out/v3-netbsd.txt
+          ssh netbsd 'sh /var/tmp/users-nb.sh; mkdir -p /mnt/v3 && mount_nfs -3 -T 192.168.122.2:/tank/s /mnt/v3 && sh /var/tmp/t-v3.sh /mnt/v3 nb; umount /mnt/v3' 2>&1 | tee out/v3-netbsd.txt
       - name: Windows
         timeout-minutes: 60
         run: |

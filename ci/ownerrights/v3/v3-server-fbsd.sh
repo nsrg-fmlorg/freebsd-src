@@ -6,7 +6,7 @@
 cat >/etc/exports <<EOT
 V4: / -sec=sys
 /tank/s -maproot=root 127.0.0.1
-/tank/s -maproot=root -network 10.0.2.0/24
+/tank/s -maproot=root -network 192.168.122.0/24
 EOT
 sysrc nfsv4_server_only=NO rpcbind_enable=YES 'mountd_flags=-r -n -p 4046' >/dev/null
 service rpcbind onestatus >/dev/null 2>&1 || service rpcbind onestart
