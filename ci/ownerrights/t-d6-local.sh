@@ -51,6 +51,32 @@ for old in 0 1 2; do
 done
 sysctl vfs.zfs.acl_mode_old=0
 
+echo; echo "### 8.3.1 the extended attribute permissions in getfacl and setfacl"
+for old in 1 0; do
+	sysctl vfs.zfs.acl_trivial_old=$old >/dev/null
+	rm -f $D/t$old; echo x > $D/t$old; chmod 644 $D/t$old
+	getfacl -q $D/t$old | sed "s/^/    trivial_old=$old /"
+done
+n=$(getfacl -q $D/t1 | grep -c -E ':[-rwxpDdaARWcCos]{14}[eE]+:')
+[ "$n" = 0 ] && echo "ok     trivial_old=1: no e or E, the text as before" || echo "FAILED trivial_old=1: $n entries with e or E"
+n=$(getfacl -q $D/t0 | grep -c -E ':[-rwxpDdaARWcCos]{14}e:')
+[ "$n" = 2 ] && echo "ok     trivial_old=0: e on owner@ and everyone@" || echo "FAILED trivial_old=0: e on $n entries"
+# Round trip: an ACL with both bits, written as getfacl shows it (short and
+# verbose) into a fresh file with setfacl -M, read back the same.
+setfacl -m u:m2:rwE::allow,u:out:e::deny $D/t0
+for v in '' -v; do
+	getfacl -q $v $D/t0 > $O/out/rt.acl || { echo "FAILED getfacl $v"; continue; }
+	sed 's/^/    /' $O/out/rt.acl
+	rm -f $D/rt; echo x > $D/rt; chmod 644 $D/rt
+	# setfacl -M merges, so the order of the entries may differ.
+	setfacl -M $O/out/rt.acl $D/rt && getfacl -q $v $D/rt | sort |
+	    diff - $(sort $O/out/rt.acl > $O/out/rt.sorted; echo $O/out/rt.sorted) &&
+	    echo "ok     getfacl $v, setfacl -M: the same ACL" || echo "FAILED round trip getfacl $v"
+done
+getfacl -q $D/rt | grep -q 'user:m2:rw.*E:' && getfacl -q $D/rt | grep -q 'user:out:-*e:' &&
+    echo "ok     both bits arrived" || echo "FAILED a bit lost"
+sysctl vfs.zfs.acl_trivial_old=0 >/dev/null
+
 echo; echo "### 8.4.3 creator_owner@ and creator_group@ in getfacl and setfacl"
 mkdir -p $D/cr; chmod 777 $D/cr
 if setfacl -m creator_owner@:rwxp:fdi:allow,creator_group@:rx:fdi:allow $D/cr; then

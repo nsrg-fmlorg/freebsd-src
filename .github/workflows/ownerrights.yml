@@ -331,17 +331,16 @@ jobs:
           echo "regress: $t lines differ"; [ "$t" = 0 ] || bad=1
           # The same with the draft-06 switches as they come: the "+" of
           # ls -l and the mv from ZFS to UFS (acl_is_trivial_np()).
-          t=$(sed '/^### 05.sh/,$d' out/regress-d6m1.txt | diff out/regress-stock.txt - | wc -l || true)
-          echo "regress, draft-06 with acl_mode_old=1: $t lines differ"; [ "$t" = 0 ] || bad=1
-          # With acl_mode_old=0: a failed mv, or an ls -l whose "+" is not
-          # what the test wants, of the failures that are not the release's.
-          t=$(cat out/regress-d6-0[0-4].err | awk '
-              /-- failed/ { ls = ($0 ~ /\$ ls /); if ($0 ~ /\$ mv /) bad++; next }
-              ls && / != / { split($0, a, " != "); g = a[1]; w = a[2]
-                  gsub(/ /, "", g); gsub(/ /, "", w)
-                  if ((g ~ /\+$/) != (w ~ /\+$/)) bad++ }
-              END { print bad + 0 }')
-          echo "regress, draft-06: $t failed mv or wrong +"; [ "$t" = 0 ] || bad=1
+          # Under the draft-06 switches: against the run with the switches
+          # as before, only the 'e' of the mode entries in getfacl, and with
+          # acl_mode_old=0 the rwx bits of ls -l, may differ
+          # (regress-check.pl); never the "+" or a mv.
+          for m in m1 m0; do
+            tag=d6m1; [ $m = m0 ] && tag=d6
+            perl ci/ownerrights/regress-check.pl $m out $tag | tee out/regress-check-$tag.txt | tail -12
+            t=$(tail -1 out/regress-check-$tag.txt | sed 's/.*: //')
+            echo "regress, draft-06 ($tag): $t not accounted for"; [ "$t" = 0 ] || bad=1
+          done
           grep -h -A1 -- '\$ ls .*-- failed' out/regress-d6-0[0-4].err | grep ' != ' | sort | uniq -c
           t=$(grep -c '^FAILED' out/d6-local.txt || true)
           echo "d6-local: $t FAILED"; [ "$t" = 0 ] || bad=1
