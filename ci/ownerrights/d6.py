@@ -266,7 +266,8 @@ if isinstance(v, tuple):
     t('aca_bits, aclmode=%s, the switches as they come' % MODE0, on,
       [['SEPFWX', 'SMOLD', 'INHFULL', 'SVTX', 'CRWHO', 'ORIGHTSWHO']])
     t('aca_ditems: six', ni, 6)
-    NEED = ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE
+    # vfs.zfs.acl_mode_old=0, the default, counts APPEND_DATA as 10.5 does.
+    NEED = ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE | ACE4_APPEND_DATA
     t('INFMB acmi_dir', it[0][0:3], [[0x1f01ff & ~ACE4_SYNCHRONIZE | READ_EXT |
       WRITE_EXT] * 2 + [NEED]])
     t('INFMB acmi_ofo', it[0][3:6], [[0x1f01ff & ~(ACE4_SYNCHRONIZE |
@@ -297,11 +298,11 @@ if isinstance(v, tuple):
     t('vfs.zfs.acl_delete_old=1: SVTXOLD, and no DELETE in acmi_defall',
       ('SVTXOLD' in r[0], 'SVTX' in r[0], r[2][0][6]), (True, False, 0))
     sysctl('vfs.zfs.acl_delete_old', 0)
+    for old, want in ((1, NEED & ~ACE4_APPEND_DATA), (2, NEED)):
+        sysctl('vfs.zfs.acl_mode_old', old)
+        r = acc(fh)
+        t('vfs.zfs.acl_mode_old=%d: acms_needed' % old, r[2][0][2], want)
     sysctl('vfs.zfs.acl_mode_old', 0)
-    r = acc(fh)
-    t('vfs.zfs.acl_mode_old=0: acms_needed with APPEND_DATA', r[2][0][2],
-      ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE | ACE4_APPEND_DATA)
-    sysctl('vfs.zfs.acl_mode_old', 1)
 t('acl_choice_attr=82 (xattr_support) is refused',
   sysctl('vfs.nfsd.acl_choice_attr', 82, True) != 0, True)
 sysctl('vfs.nfsd.acl_choice_attr', 93)
@@ -467,14 +468,35 @@ for old in (0, 1):
 sysctl('vfs.zfs.acl_delete_old', 0)
 
 print('##### 8.3.15 acmi_defall: what is allowed without an ACE')
-fh = newfile(P, data=b'x')[1]
-put(root, fh, FATTR4_ACL, [OWNALL, ace(b'2003', ACE4_READ_DATA)])
-a = attrs(m2, fh, [FATTR4_MODE])
-note('m2, no ACE: GETATTR of the mode %s' % (name(a) if not isinstance(a, dict) else 'ok'))
-a = attrs(out, fh, [FATTR4_MODE])
-note('out, READ_DATA only: GETATTR of the mode %s' % (name(a) if not isinstance(a, dict) else 'ok'))
-a = attrs(m2, fh, [FATTR4_ACL])
-note('m2, no ACE: GETATTR of the acl %s' % (name(a) if not isinstance(a, dict) else 'ok'))
+# m2 is neither the owner nor of the owning group (0), and no ACE of the
+# file names it or one of its groups.  Each right of acmi_defall that NFS
+# can show is tried; SYNCHRONIZE cannot be, and READ_ACL and
+# READ_ATTRIBUTES are the owner's alone in zfs_zaccess() (its implicit).
+# The directory lets m2 delete (DELETE_CHILD), so under 8.3.20 the file's
+# DELETE, not mentioned, decides.
+Q = B + [b'defall']
+qfh = mkdir(Q, 0o755)
+put(root, qfh, FATTR4_ACL, [OWNALL, ace(b'2002', ACE4_DELETE_CHILD |
+    ACE4_EXECUTE | ACE4_LIST_DIRECTORY | ACE4_READ_ATTRIBUTES)])
+p, fh = newfile(Q, data=b'x')
+t('defall: the file is of group 0', setattrs(root, fh, {FATTR4_OWNER_GROUP: b'0'}),
+  NFS4_OK)
+t('defall: an ACL of OWNER@ only', put(root, fh, FATTR4_ACL, [OWNF]), NFS4_OK)
+got = 0
+if isinstance(attrs(m2, fh, [FATTR4_MODE, FATTR4_SIZE]), dict):
+    got |= ACE4_READ_ATTRIBUTES
+if isinstance(attrs(m2, fh, [FATTR4_ACL]), dict):
+    got |= ACE4_READ_ACL
+if setattrs(m2, fh, {FATTR4_TIME_MODIFY_SET: settime4(SET_TO_CLIENT_TIME4,
+    nfstime4(1000000000, 0))}) == NFS4_OK:
+    got |= ACE4_WRITE_ATTRIBUTES
+if remove(m2, p) == NFS4_OK:
+    got |= ACE4_DELETE
+note('defall: m2 was let do %x' % got)
+sysctl('vfs.nfsd.acl_choice', 1)
+r = acc(qfh)
+t('acmi_defall of ACL_Choice is what m2 was let do',
+  r[2][0][6] if isinstance(r, tuple) else r, got)
 
 ################################################################ 8.3.1
 print('##### 8.3.1 the new mask bits')
@@ -593,16 +615,49 @@ print('##### 10.5 the mode from the ACL')
 fh = newfile(P)[1]
 A105 = [ace(b'GROUP@', ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_APPEND_DATA |
             ACE4_EXECUTE), ace(b'EVERYONE@', ACE4_READ_DATA)]
-for old, want in ((1, 0o474), (0, 0o774)):
+for old, want in ((1, 0o474), (0, 0o774), (2, 0o774)):
     sysctl('vfs.zfs.acl_mode_old', old)
     put(root, fh, FATTR4_ACL, A105)
     t('vfs.zfs.acl_mode_old=%d: GROUP@ rwx, EVERYONE@ r: the mode' % old,
       '%o' % attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE], '%o' % want)
-for mode in (0o754, 0o457, 0o640, 0o407, 0o070):
-    setattrs(root, fh, {FATTR4_MODE: mode})
-    note('vfs.zfs.acl_mode_old=0: chmod %o, the mode read back %o' % (mode,
-         attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE] & 0o777))
-sysctl('vfs.zfs.acl_mode_old', 1)
+
+# chmod of each of the 512 modes, read back by GETATTR, on a trivial ACL, on
+# one with a named ACE (the dataset's aclmode), and with a chown after
+# each.  RFC 8881 6.4.1.1 has the mode read back as set.
+def roundtrip(fh, after=None):
+    bad = []
+    for m in range(0o1000):
+        setattrs(root, fh, {FATTR4_MODE: m})
+        if after:
+            after(fh)
+        g = attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE] & 0o777
+        if g != m:
+            bad.append('%o>%o' % (m, g))
+    return bad
+own = [0]
+def chown(fh):
+    own[0] ^= 1
+    setattrs(root, fh, {FATTR4_OWNER: b'2001' if own[0] else b'2002'})
+for old in (0, 1, 2):
+    sysctl('vfs.zfs.acl_mode_old', old)
+    w = 'vfs.zfs.acl_mode_old=%d' % old
+    fh = newfile(P)[1]
+    bt = roundtrip(fh)
+    fh = newfile(P)[1]
+    put(root, fh, FATTR4_ACL, [ace(b'2003', RD), OWNALL,
+        ace(b'EVERYONE@', ACE4_READ_ATTRIBUTES | ACE4_READ_ACL)])
+    bn = roundtrip(fh)
+    fh = newfile(P)[1]
+    bc = roundtrip(fh, chown)
+    note('%s: chmod round trip, 512 modes: %d, %d with a named ACE, %d with '
+         'a chown after; e.g. %s' % (w, len(bt), len(bn), len(bc),
+         ' '.join((bt + bn + bc)[:8])))
+    if old == 2:
+        t('%s: some modes do not read back (10.5 after chmod)' % w, len(bt) > 0, True)
+    else:
+        t('%s: modes that do not read back, trivial / named / chown' % w,
+          (len(bt), len(bn), len(bc)), (0, 0, 0))
+sysctl('vfs.zfs.acl_mode_old', 0)
 
 ################################################################ 10.7.1
 print('##### 10.7.1 aclmode=full, and OWNER_RIGHTS@ under chmod')
@@ -643,7 +698,7 @@ for old in (0, 1):
       [[ACE4_READ_ACL if old else OR.access_mask]])
     t('vfs.zfs.acl_mode_old=%d: the mode afterwards' % old,
       '%o' % (attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE] & 0o777), '600')
-sysctl('vfs.zfs.acl_mode_old', 1)
+sysctl('vfs.zfs.acl_mode_old', 0)
 
 
 ################################################################ 8.4.1
@@ -665,11 +720,11 @@ if st == NFS4_OK and [e.who for e in get(root, fh, FATTR4_ACL)][0] != b'2003':
 t('ACE4_IDENTIFIER_GROUP on "out", a user and no group: SETATTR', st, NFS4_OK)
 v = get(root, fh, FATTR4_ACL)
 note('read back %s' % show(v))
-# Not a measurement of R10: in this VM nfsuserd maps "out@d6test" to the
-# default user as well (two runs), so the name never reaches the user
-# fallback of nfsrv_dissectace41().  What happened is shown.
-note('ACE4_IDENTIFIER_GROUP on a user: out reads: %s (not measured, see above)' %
-     name(open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0]))
+t('ACE4_IDENTIFIER_GROUP on a user: an ACE of the user, no flag %s' % show(v),
+  [(e.who, e.flag & ACE4_IDENTIFIER_GROUP) for e in v][:1],
+  [[(b'2003', 0)], [(b'out@d6test', 0)]])
+t('ACE4_IDENTIFIER_GROUP on a user: out reads',
+  open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4_OK)
 t('ACE4_IDENTIFIER_GROUP on a user: m2 does not',
   open_fh(m2, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4ERR_ACCESS)
 # With nfsuserd a name that is neither is the default group, as before.

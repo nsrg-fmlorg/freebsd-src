@@ -36,6 +36,10 @@ ar rcs $O/obj/libacl.a $O/obj/acl/*.o
 cc -O2 -I$I -o $O/bin/setfacl $S/bin/setfacl/*.c $O/obj/libacl.a
 cc -O2 -I$I -o $O/bin/getfacl $S/bin/getfacl/*.c $O/obj/libacl.a
 cc -O2 -I$I -o $O/bin/acltype $O/ci/acltype.c $O/obj/libacl.a
+# ls and mv with the acl(3) of the tree: acl_is_trivial_np() decides the
+# "+" of ls -l and whether mv copies an ACL (tests/sys/acl).
+cc -O2 -I$I -o $O/bin/ls $S/bin/ls/*.c $O/obj/libacl.a -lutil
+cc -O2 -I$I -o $O/bin/mv $S/bin/mv/mv.c $O/obj/libacl.a
 ls -l $O/bin
 
 echo "=== libzfs, zpool, zfs"

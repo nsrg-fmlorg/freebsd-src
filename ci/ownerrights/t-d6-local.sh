@@ -20,14 +20,57 @@ for m in 0 1; do
 done
 sysctl vfs.zfs.acl_trivial_old=0
 
+echo; echo "### 6.3 ls -l of a file whose ACL ZFS made from the mode"
+ls -l $D/m | cut -c1-11
+[ "$(ls -l $D/m | cut -c11)" = " " ] && echo "ok     no + on a trivial ACL" ||
+    echo "FAILED a + on a trivial ACL"
+
 echo; echo "### 10.5 the mode read back after chmod, by each computation"
-for old in 0 1; do
+for old in 0 1 2; do
 	sysctl vfs.zfs.acl_mode_old=$old
 	for m in 754 457 640 407 070 1777; do
 		chmod $m $D/m; printf ' %s->%s' $m $(stat -f %Lp $D/m)
 	done; echo
+	# Every one of the 512 modes, by chmod and stat, then with chown.
+	bad=0; badc=0; m=0
+	while [ $m -lt 512 ]; do
+		o=$(printf %o $m)
+		chmod $o $D/m
+		[ "$(stat -f %Lp $D/m)" = "$o" ] || bad=$((bad + 1))
+		chown m$((m % 2 + 1)) $D/m
+		[ "$(stat -f %Lp $D/m)" = "$o" ] || badc=$((badc + 1))
+		m=$((m + 1))
+	done
+	echo "  acl_mode_old=$old: of 512 modes, $bad do not read back after chmod, $badc after chown"
+	if [ $old = 2 ]; then
+		[ $bad -gt 0 ] && echo "ok     some differ under 2" || echo "FAILED none differ under 2"
+	else
+		[ $bad = 0 ] && [ $badc = 0 ] && echo "ok     all read back" ||
+		    echo "FAILED not all read back"
+	fi
 done
-sysctl vfs.zfs.acl_mode_old=1
+sysctl vfs.zfs.acl_mode_old=0
+
+echo; echo "### 8.4.3 creator_owner@ and creator_group@ in getfacl and setfacl"
+mkdir -p $D/cr; chmod 777 $D/cr
+if setfacl -m creator_owner@:rwxp:fdi:allow,creator_group@:rx:fdi:allow $D/cr; then
+	getfacl -q $D/cr | sed 's/^/    /'
+	n=$(getfacl -q $D/cr | grep -c -E '^ *creator_(owner|group)@:')
+	[ "$n" = 2 ] && echo "ok     getfacl shows both" || echo "FAILED getfacl shows $n"
+	# Round trip: the text getfacl gives, set again with setfacl -M.
+	getfacl -q $D/cr > $O/out/cr.acl
+	mkdir -p $D/cr2; setfacl -M $O/out/cr.acl $D/cr2 &&
+	    getfacl -q $D/cr2 | diff $O/out/cr.acl - && echo "ok     setfacl -M of it gives the same" ||
+	    echo "FAILED round trip"
+	as m1 "mkdir $D/cr/sub"
+	getfacl -q $D/cr/sub | sed 's/^/    /'
+	getfacl -qn $D/cr/sub | grep -q '^ *user:2001:' && echo "ok     m1's directory has user 2001" ||
+	    echo "FAILED no entry of m1"
+else
+	echo "FAILED setfacl -m creator_owner@"
+fi
+setfacl -m creator_owner@:rwxp::allow $D/m 2>/dev/null && echo "FAILED not inherit-only taken" ||
+    echo "ok     creator_owner@ not inherit-only refused"
 
 echo; echo "### 8.3.20 deletion"
 mkdir -p $D/ro $D/rw; chmod 755 $D/ro; chmod 777 $D/rw

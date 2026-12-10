@@ -23,7 +23,7 @@ proof() {
 	echo "bootfile $(sysctl -n kern.bootfile)"
 	kldstat -q -m zfs || kldload zfs
 	kldstat -v -n zfs.ko | grep -E 'zfs\.ko' | head -2
-	for b in setfacl getfacl zpool zfs; do
+	for b in setfacl getfacl ls mv zpool zfs; do
 		echo "$b: $(which $b) $(sha256 -q "$(which $b)" | cut -c1-12)"
 	done
 }
