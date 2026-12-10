@@ -3,7 +3,7 @@
 # CREATOR_OWNER@ and CREATOR_GROUP@, through smbcacls on the loopback.
 # First the release's Samba (pkg, with the release's libsunacl), then the
 # one built from the branch with the libsunacl of its branch, in three
-# shares: as it comes, zfsacl:extended who = no, nfs4:creator who = yes.
+# shares: as it comes, zfsacl:extended who = no, nfs4:creator who = no.
 # The ACL on ZFS is read with ACL_TYPE_NFS4X (acltype get 5) each time.
 . /var/tmp/or/ci/lib.sh
 B=$O/bin
@@ -64,11 +64,11 @@ conf() { # SBIN: smb.conf for that Samba
 	nfs4:mode = simple
 	nfs4:acedup = merge
 	admin users = root
-[cw]
+[cn]
 	path = $D
 	read only = no
 	vfs objects = zfsacl
-	nfs4:creator who = yes
+	nfs4:creator who = no
 	nfs4:mode = simple
 	nfs4:acedup = merge
 	admin users = root
@@ -144,16 +144,17 @@ ck "x: OWNER RIGHTS seen" $nsid 1
 ck "x: -a keeps OWNER_RIGHTS@" $na 1
 ck "x: -S keeps OWNER_RIGHTS@" $ns 1
 ck "x: OWNER RIGHTS added from SMB" $ng 1
-ck "x: CREATOR OWNER stored as OWNER@ (creator who = no)" $nco 0
+ck "x: CREATOR_OWNER@ kept (creator who = yes)" $nco 1
+ck "x: CREATOR_GROUP@ kept (creator who = yes)" $ncg 1
 ck "x: the directory's OWNER_RIGHTS@ kept" $nor 1
 ck "x: the owner cannot change it" $nm 0
 share $Q/sbin $Q/bin o 'branch, zfsacl:extended who = no'
 ck "o: OWNER RIGHTS not seen" $nsid 0
 ck "o: -S keeps OWNER_RIGHTS@" $ns 1
 ck "o: OWNER RIGHTS from SMB not stored" $ng 0
-share $Q/sbin $Q/bin cw 'branch, nfs4:creator who = yes'
-ck "cw: CREATOR_OWNER@ kept" $nco 1
-ck "cw: CREATOR_GROUP@ kept" $ncg 1
+share $Q/sbin $Q/bin cn 'branch, nfs4:creator who = no'
+ck "cn: CREATOR OWNER stored as OWNER@" $nco 0
+ck "cn: CREATOR GROUP stored as GROUP@" $ncg 0
 stop
 echo "--- smbd log lines about the ACL"
 grep -h -i -E 'special|owner rights|unknown|ACE_|facl|ENOSYS' $SM/log/log.* 2>/dev/null | sort | uniq -c | sort -rn | head -30
