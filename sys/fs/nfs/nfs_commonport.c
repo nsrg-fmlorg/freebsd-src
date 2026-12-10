@@ -849,7 +849,8 @@ nfs_supportsxdacl(struct vnode *vp)
  * handles them with the EXCHGID4_FLAG_SUPP_EXT_WHO it sent in its
  * EXCHANGE_ID (ND_EXTWHOCL, set at its SEQUENCE); one that did not, and
  * an NFSv4.0 one, which has no EXCHANGE_ID, would drop or destroy them.
- * nfsrvd_compound() puts the outcome for the op in ND_EXTWHO.
+ * The export's -extwho=new or -extwho=old overrides that either way;
+ * nfsrvd_compound() puts the outcome for the current FH in ND_EXTWHO.
  */
 bool
 nfsrv_extwho(struct nfsrv_descript *nd)

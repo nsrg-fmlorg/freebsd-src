@@ -2992,6 +2992,17 @@ do_opt(char **cpp, char **endcpp, struct exportlist *ep, struct grouplist *grp,
 				return (1);
 			opt_flags |= OP_SEC;
 			usedarg++;
+		} else if (cpoptarg && !strcmp(cpopt, "extwho")) {
+			*exflagsp &= ~(MNT_EXEXTWHOOLD | MNT_EXEXTWHONEW);
+			if (!strcmp(cpoptarg, "old"))
+				*exflagsp |= MNT_EXEXTWHOOLD;
+			else if (!strcmp(cpoptarg, "new"))
+				*exflagsp |= MNT_EXEXTWHONEW;
+			else {
+				syslog(LOG_ERR, "bad extwho: %s", cpoptarg);
+				return (1);
+			}
+			usedarg++;
 		} else if (!strcmp(cpopt, "tls")) {
 			if (fnd_equal == 1) {
 				syslog(LOG_ERR, "= after op: %s", cpopt);

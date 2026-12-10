@@ -1221,10 +1221,13 @@ nfsrvd_compound(struct nfsrv_descript *nd, int isdgram, u_char *tag,
 
 		    /*
 		     * Whether the op shows the client all of an ACL
-		     * (nfsrv_extwho()): what it said at its EXCHANGE_ID.
+		     * (nfsrv_extwho()): what it said at its EXCHANGE_ID,
+		     * unless the export of the current FH says otherwise.
 		     */
 		    nd->nd_flag &= ~ND_EXTWHO;
-		    if ((nd->nd_flag & ND_EXTWHOCL) != 0)
+		    if ((vpnes.nes_exflag & MNT_EXEXTWHONEW) != 0 ||
+			((vpnes.nes_exflag & MNT_EXEXTWHOOLD) == 0 &&
+			 (nd->nd_flag & ND_EXTWHOCL) != 0))
 			    nd->nd_flag |= ND_EXTWHO;
 tryagain:
 
