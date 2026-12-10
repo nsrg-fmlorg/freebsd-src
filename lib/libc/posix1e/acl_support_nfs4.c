@@ -69,6 +69,9 @@ struct flagnames_struct a_access_masks[] =
      { ACL_WRITE_ACL, "write_acl", 'C'},
      { ACL_WRITE_OWNER, "write_owner", 'o'},
      { ACL_SYNCHRONIZE, "synchronize", 's'},
+     /* draft-ietf-nfsv4-acls-update-06 8.3.1; see format_flags_compact(). */
+     { ACL_READ_EXT_ATTRS, "read_ext_attrs", 'e'},
+     { ACL_WRITE_EXT_ATTRS, "write_ext_attrs", 'E'},
      { ACL_FULL_SET, "full_set", '\0'},
      { ACL_MODIFY_SET, "modify_set", '\0'},
      { ACL_READ_SET, "read_set", '\0'},
@@ -118,17 +121,27 @@ static int
 format_flags_compact(char *str, size_t size, uint32_t var,
     const struct flagnames_struct *flags)
 {
-	size_t i;
 
-	for (i = 0; flags[i].letter != '\0'; i++) {
-		assert(i < size);
+	size_t i, off;
+
+	for (i = off = 0; flags[i].letter != '\0'; i++) {
+		assert(off < size);
+		/*
+		 * The bits that came after the fourteen letters are shown
+		 * only where they are set, so the text of an ACL without
+		 * them stays what it was.
+		 */
+		if ((flags[i].flag & var) == 0 && flags == a_access_masks &&
+		    (flags[i].flag & (ACL_READ_EXT_ATTRS |
+		    ACL_WRITE_EXT_ATTRS)) != 0)
+			continue;
 		if ((flags[i].flag & var) == 0)
-			str[i] = '-';
+			str[off++] = '-';
 		else
-			str[i] = flags[i].letter;
+			str[off++] = flags[i].letter;
 	}
 
-	str[i] = '\0';
+	str[off] = '\0';
 
 	return (0);
 }
