@@ -388,7 +388,15 @@ write_acl
 write_owner
 .It s
 synchronize
+.It e
+read_ext_attrs
+.It E
+write_ext_attrs
 .El
+.Pp
+The last two are the extended attribute permissions of
+draft-ietf-nfsv4-acls-update-06, on file systems that support them;
+in short form they are shown only where they are set.
 .Pp
 In addition, the following permission sets may be used:
 .Bl -tag -width ".Dv modify_set"
