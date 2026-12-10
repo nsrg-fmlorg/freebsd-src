@@ -6,6 +6,9 @@
 # shares: as it comes, zfsacl:extended who = no, nfs4:creator who = no.
 # The ACL on ZFS is read with ACL_TYPE_NFS4X (acltype get 5) each time.
 . /var/tmp/or/ci/lib.sh
+# zpool and zfs of the tree; the release's know nothing of the feature.
+# The release's tools below are named by their paths.
+built
 B=$O/bin
 U=0
 whole() { $B/acltype get 5 "$1" 2>&1 | grep -v '^#' | tr '\n' ' ' | sed 's/  */ /g'; }

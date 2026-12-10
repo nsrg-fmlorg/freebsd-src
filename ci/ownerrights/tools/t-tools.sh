@@ -6,6 +6,9 @@
 # read with ACL_TYPE_NFS4X (acltype get 5) every time.  Rows that are not
 # as the design says are counted; the last line is "unexpected: N".
 . /var/tmp/or/ci/lib.sh
+# zpool and zfs of the tree; the release's know nothing of the feature.
+# The release's tools below are named by their paths.
+built
 B=$O/bin
 proof
 for b in cp mv ls find bsdtar; do
