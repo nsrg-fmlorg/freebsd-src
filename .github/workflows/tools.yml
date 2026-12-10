@@ -26,8 +26,10 @@ defaults:
 jobs:
   measure:
     runs-on: ubuntu-24.04
-    # The first run: no measurement yet.  To be set to twice what it takes.
-    timeout-minutes: 150
+    # Twice what the runs of 2026-12-10 took: the job 20 minutes with the
+    # kernel from the cache and 3 more to build it, the kernel 3, the
+    # tools and Samba 7, the tools' measurement under 1, Samba's 3.
+    timeout-minutes: 46
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,7 +83,7 @@ jobs:
           ssh freebsd 'env ASSUME_ALWAYS_YES=yes pkg install -y cmake ninja python3 pkgconf gnutls bison perl5 p5-Parse-Yapp git star >/var/tmp/or/out/pkg-build.log 2>&1; tail -3 /var/tmp/or/out/pkg-build.log; which cmake ninja python3 bison'
       - name: Build the kernel and the tools of the tree
         if: steps.built.outputs.cache-hit != 'true'
-        timeout-minutes: 16
+        timeout-minutes: 6
         run: |
           tar -cf - --exclude=.git --exclude=sys/contrib/device-tree --exclude=./ci --exclude=./out --exclude=./ext . |
               ssh freebsd 'tar -xf - -C /usr/orsrc'
@@ -109,7 +111,7 @@ jobs:
           path: samba.tar.zst
           key: ${{ steps.src.outputs.skey }}
       - name: Build cp, find, bsdtar, libsunacl and Samba
-        timeout-minutes: 90
+        timeout-minutes: 14
         run: |
           tar -cf - -C ext . | ssh freebsd 'mkdir -p /var/tmp/or/ext && tar -xf - -C /var/tmp/or/ext'
           if [ -f samba.tar.zst ]; then
@@ -132,14 +134,14 @@ jobs:
         run: sh ci/ownerrights/boot.sh kernel.or 2>&1 | tee out/boot-or.txt
       - name: cp, mv, ls, find and bsdtar
         id: tools
-        timeout-minutes: 15
+        timeout-minutes: 2
         run: |
           ssh freebsd 'kldload -n zfs; sh /var/tmp/or/ci/t-tools.sh' 2>&1 | tee out/tools.txt
           grep -q '^unexpected: 0$' out/tools.txt
       - name: Samba
         id: samba_t
         if: always()
-        timeout-minutes: 15
+        timeout-minutes: 6
         run: |
           ssh freebsd 'sh /var/tmp/or/ci/t-samba.sh' 2>&1 | tee out/samba.txt
           grep -q '^unexpected: 0$' out/samba.txt
