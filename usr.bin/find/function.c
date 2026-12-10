@@ -380,6 +380,13 @@ f_acl(PLAN *plan __unused, FTSENT *entry)
 	if (ret > 0) {
 		acl_supported = 1;
 		acl_type = ACL_TYPE_NFS4;
+		/*
+		 * ACL_TYPE_NFS4 leaves out OWNER_RIGHTS@ and the other
+		 * entries of draft-ietf-nfsv4-acls-update, so an ACL with
+		 * nothing else would look trivial.
+		 */
+		if (pathconf(entry->fts_accpath, _PC_ACL_NFS4X) > 0)
+			acl_type = ACL_TYPE_NFS4X;
 	} else if (ret < 0 && errno != EINVAL) {
 		warn("%s", entry->fts_accpath);
 		return (0);
