@@ -410,6 +410,8 @@ struct mntoptnames {
 #define	MNT_EXTLS	0x0000004000000000ULL /* require TLS */
 #define	MNT_EXTLSCERT	0x0000008000000000ULL /* require TLS with client cert */
 #define	MNT_EXTLSCERTUSER 0x0000010000000000ULL /* require TLS with user cert */
+#define	MNT_EXEXTWHOOLD	0x0000040000000000ULL /* NFSv4 ACLs as RFC 8881 has */
+#define	MNT_EXEXTWHONEW	0x0000080000000000ULL /* NFSv4 ACLs, all who values */
 
 /*
  * Flags set by internal operations, but visible to the user.

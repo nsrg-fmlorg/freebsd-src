@@ -348,6 +348,26 @@ ones in the RPC header in a manner similar to
 .Sm on
 .Ed
 .Pp
+.Sm off
+.Fl extwho Li = Sy old
+.Sm on
+and
+.Sm off
+.Fl extwho Li = Sy new
+.Sm on
+say how the NFSv4 server shows an ACL to the clients the line names.
+By default a client that sets the
+EXCHANGE_ID flag named by the
+.Va vfs.nfsd.exchid_extwho
+sysctl sees, and may set, the ACL entries whose who RFC 8881 does not list
+.Pq Dq owner_rights@ , Dq creator_owner@ , Dq creator_group@
+in the acl and dacl attributes; other clients, NFSv4.0 ones among them, do
+not see them, and they stay where they are when the client sets the ACL.
+.Fl extwho Ns = Ns Cm old
+treats every client as one that does not set the flag, and
+.Fl extwho Ns = Ns Cm new
+as one that does.
+.Pp
 If none of these three flags are specified, TLS mounts are permitted but
 not required.
 .Pp

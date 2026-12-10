@@ -331,6 +331,7 @@ struct nfsreferral {
 #define	LCL_NFSV42		0x00100000
 #define	LCL_TLSCB		0x00200000
 #define	LCL_MACHCRED		0x00400000
+#define	LCL_EXTWHO		0x00800000
 
 #define	LCL_GSS		LCL_KERBV	/* Or of all mechs */
 
@@ -419,8 +420,6 @@ typedef struct {
 	}								\
 	if (((n)->nd_flag & ND_NFSV42) == 0)				\
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV42_2;			\
-	if (((n)->nd_flag & ND_NFSV41) != 0 && nfsrv_xdacl != 0)	\
-		(b)->bits[2] |= NFSATTRBM_XDACL;			\
 	if (((n)->nd_flag & ND_NFSV41) != 0)				\
 		(b)->bits[2] |= NFSATTRBM_ACLCHOICE;			\
 } while (0)
@@ -454,7 +453,6 @@ typedef struct {
 
 #define	NFSCLRNOTFILLABLE_ATTRBIT(b, n) do { 				\
 	uint32_t _ac = (b)->bits[2] & NFSATTRBM_ACLCHOICE;		\
-	uint32_t _xd = (b)->bits[2] & NFSATTRBM_XDACL;		\
 	(b)->bits[0] &= NFSATTRBIT_SUPP0;	 			\
 	(b)->bits[1] &= NFSATTRBIT_SUPP1;				\
 	(b)->bits[2] &= NFSATTRBIT_SUPP2;				\
@@ -464,14 +462,11 @@ typedef struct {
 	}								\
 	if (((n)->nd_flag & ND_NFSV42) == 0)				\
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV42_2;			\
-	if (((n)->nd_flag & ND_NFSV41) != 0 && nfsrv_xdacl != 0)	\
-		(b)->bits[2] |= _xd;				\
 	if (((n)->nd_flag & ND_NFSV41) != 0)				\
 		(b)->bits[2] |= _ac;				\
 } while (0)
 
 #define	NFSCLRNOTSETABLE_ATTRBIT(b, n) do { 				\
-	uint32_t _xd = (b)->bits[2] & NFSATTRBM_XDACL;		\
 	(b)->bits[0] &= NFSATTRBIT_SETABLE0;	 			\
 	(b)->bits[1] &= NFSATTRBIT_SETABLE1;				\
 	(b)->bits[2] &= NFSATTRBIT_SETABLE2;				\
@@ -481,8 +476,6 @@ typedef struct {
 	}								\
 	if (((n)->nd_flag & ND_NFSV42) == 0)				\
 		(b)->bits[2] &= ~NFSATTRBIT_NFSV42_2;			\
-	if (((n)->nd_flag & ND_NFSV41) != 0 && nfsrv_xdacl != 0)	\
-		(b)->bits[2] |= _xd;				\
 } while (0)
 
 #define	NFSNONZERO_ATTRBIT(b)	((b)->bits[0] || (b)->bits[1] || (b)->bits[2])
@@ -770,6 +763,8 @@ struct nfsrv_descript {
 #define	ND_EXTLSCERTUSER	0x20000000000
 #define	ND_ERELOOKUP		0x40000000000
 #define	ND_MACHCRED		0x80000000000
+#define	ND_EXTWHO		0x100000000000
+#define	ND_EXTWHOCL		0x200000000000
 
 /*
  * ND_GSS should be the "or" of all GSS type authentications.

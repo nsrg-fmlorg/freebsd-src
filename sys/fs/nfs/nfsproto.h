@@ -706,6 +706,22 @@
 #define	NFSV4EXCH_MASKPNFS		0x00070000
 #define	NFSV4EXCH_UPDCONFIRMEDRECA	0x40000000
 #define	NFSV4EXCH_CONFIRMEDR		0x80000000
+/* RFC 7862 14.1.1, of NFSv4.2. */
+#define	NFSV4EXCH_SUPPFENCEOPS		0x00000004
+/* The bits RFC 8881 18.35.1 and RFC 7862 14.1.1 assign. */
+#define	NFSV4EXCH_ASSIGNED	(NFSV4EXCH_SUPPMOVEDREFER |		\
+	    NFSV4EXCH_SUPPMOVEDMIGR | NFSV4EXCH_SUPPFENCEOPS |			\
+	    NFSV4EXCH_BINDPRINCSTATEID | NFSV4EXCH_MASKPNFS |			\
+	    NFSV4EXCH_UPDCONFIRMEDRECA | NFSV4EXCH_CONFIRMEDR)
+/*
+ * EXCHGID4_FLAG_SUPP_EXT_WHO, of no RFC: the client handles the ACE who
+ * values RFC 8881 6.2.1.5 does not list (OWNER_RIGHTS@, CREATOR_OWNER@,
+ * CREATOR_GROUP@) in the acl and the dacl.  None is assigned to it, so
+ * the bit is what vfs.nfsd.exchid_extwho and vfs.nfs.exchid_extwho say,
+ * 0 (never sent) unless set; this is the tentative value suggested for
+ * them, a bit none of the above has.
+ */
+#define	NFSV4EXCH_SUPPEXTWHO_TENTATIVE	0x00000800
 
 /* State Protects */
 #define	NFSV4EXCH_SP4NONE		0
@@ -1053,17 +1069,6 @@ struct nfsv3_sattr {
 #define	NFSATTRBIT_POSIXDEFAULTACL	91
 #define	NFSATTRBIT_POSIXACCESSACL	92
 /*
- * xdacl: the ALLOW and DENY entries of an ACL, those of who values that
- * RFC 8881 6.2.1.5 does not list (OWNER_RIGHTS@) included, as an
- * nfsacl41 (RFC 8881 6.4.3.2).  The acl attribute leaves those entries
- * out; see acl_nfs4_extwho in sys/kern/subr_acl_nfs4.c.  It is of no RFC
- * and the number is tentative: none is assigned to it.  It is served
- * only from NFSv4.1 on, and only when vfs.nfsd.xdacl is set.
- */
-#ifndef NFSATTRBIT_XDACL
-#define	NFSATTRBIT_XDACL		95
-#endif
-/*
  * ACL_Choice, draft-ietf-nfsv4-acls-update-06 5.9.  The draft's 89 is
  * acl_trueform of draft-ietf-nfsv4-posix-acls, above; this default is
  * tentative, and vfs.nfsd.acl_choice_attr changes it at run time.  It is
@@ -1187,9 +1192,9 @@ struct nfsv3_sattr {
 #define	NFSATTRBM_ACLTRUEFORMSCOPE	0x04000000
 #define	NFSATTRBM_POSIXDEFAULTACL	0x08000000
 #define	NFSATTRBM_POSIXACCESSACL	0x10000000
-#define	NFSATTRBM_XDACL			(1U << (NFSATTRBIT_XDACL - 64))
 
-#define	NFSATTRBIT_MAX			(NFSATTRBIT_XDACL + 1)
+/* ACL_Choice may be given any number of the third word. */
+#define	NFSATTRBIT_MAX			96
 
 /*
  * Sets of attributes that are supported, by words in the bitmap.

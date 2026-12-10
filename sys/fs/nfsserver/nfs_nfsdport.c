@@ -172,12 +172,35 @@ int nfs_pnfsio(task_fn_t *, void *);
 SYSCTL_NODE(_vfs, OID_AUTO, nfsd, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
     "NFS server");
 /*
- * The xdacl attribute (nfsproto.h) is served from NFSv4.1 on when this is
- * set.  It is of no RFC and its number is tentative, so it is off unless
- * asked for; off, the number is one the server does not know.
+ * The EXCHANGE_ID flag a client sets to say it handles the who values
+ * RFC 8881 6.2.1.5 does not list (NFSV4EXCH_SUPPEXTWHO_TENTATIVE in
+ * nfsproto.h): no RFC assigns it, so the bit is set here, and is 0, a
+ * flag the server does not know (NFS4ERR_INVAL, RFC 8881 18.35.3), unless
+ * set.  A client whose EXCHANGE_ID has it is shown the acl and the dacl
+ * as ACL_TYPE_NFS4X has them (nfsrv_v4acltype()).
  */
-SYSCTL_INT(_vfs_nfsd, OID_AUTO, xdacl, CTLFLAG_RW, &nfsrv_xdacl, 0,
-    "Serve the xdacl attribute, with the ACL entries the acl leaves out");
+int nfsrv_exchid_extwho = 0;
+
+static int
+sysctl_exchid_extwho(SYSCTL_HANDLER_ARGS)
+{
+	int error, n;
+
+	n = nfsrv_exchid_extwho;
+	error = sysctl_handle_int(oidp, &n, 0, req);
+	if (error != 0 || req->newptr == NULL)
+		return (error);
+	/* One bit, of none that RFC 8881 18.35.1 or RFC 7862 14.1.1 assign. */
+	if (n != 0 && (!powerof2((uint32_t)n) ||
+	    ((uint32_t)n & NFSV4EXCH_ASSIGNED) != 0))
+		return (EINVAL);
+	nfsrv_exchid_extwho = n;
+	return (0);
+}
+SYSCTL_PROC(_vfs_nfsd, OID_AUTO, exchid_extwho,
+    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0,
+    sysctl_exchid_extwho, "I",
+    "EXCHANGE_ID flag of a client that handles all ACE who values, or 0");
 /*
  * ACL_Choice (draft-ietf-nfsv4-acls-update-06 5.9), and with it the errors
  * of 5.3, from NFSv4.1 on when set.  Off by default: the attribute and
@@ -198,7 +221,7 @@ sysctl_aclchoice_attr(SYSCTL_HANDLER_ARGS)
 	if (error != 0 || req->newptr == NULL)
 		return (error);
 	known.bits[2] = NFSATTRBIT_SUPP2 | NFSATTRBIT_SUPPSETONLY2 |
-	    NFSATTRBM_XDACL | NFSATTRBM_SECLABEL;
+	    NFSATTRBM_SECLABEL;
 	if (n < 64 || n >= 64 + 32 || (known.bits[2] & (1U << (n - 64))) != 0)
 		return (EINVAL);
 	nfsrv_aclchoice_attr = n;
@@ -3346,20 +3369,10 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 		     NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_POSIXACCESSACL)))
 			nd->nd_repstat = NFSERR_INVAL;
 		/*
-		 * The xdacl and the acl are two views of one ACL; RFC 8881
-		 * 6.4.1 has a request that sets the acl with the dacl fail
-		 * with NFS4ERR_ATTRNOTSUPP, and this is the same case.
+		 * The acl with the dacl or the sacl, RFC 8881 6.4.1 and
+		 * draft-ietf-nfsv4-acls-update-06 10.6 (L8855).
 		 */
 		if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
-		    NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL))
-			nd->nd_repstat = NFSERR_ATTRNOTSUPP;
-		/*
-		 * The acl with the dacl or the sacl, RFC 8881 6.4.1 and
-		 * draft-ietf-nfsv4-acls-update-06 10.6 (L8855); the xdacl is
-		 * one more view of the same ACL.
-		 */
-		if ((NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) ||
-		     NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL)) &&
 		    (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_DACL) ||
 		     NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_SACL)))
 			nd->nd_repstat = NFSERR_ATTRNOTSUPP;
@@ -3400,33 +3413,16 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 			if (aceerr && !nd->nd_repstat)
 				nd->nd_repstat = aceerr;
 			/*
-			 * The acl does not carry OWNER_RIGHTS@ (see
+			 * Unless the client said it handles them
+			 * (nfsrv_extwho()), the acl does not carry the who
+			 * values RFC 8881 6.2.1.5 does not list (see
 			 * acl_nfs4_extwho): a who that has no local
 			 * representation in it, RFC 8881 15.1.15.2.
 			 */
 			if (!nd->nd_repstat && aclp != NULL &&
-			    acl_nfs4_extwho == 0 && acl_nfs4_has_extwho(aclp))
+			    acl_nfs4_extwho == 0 && !nfsrv_extwho(nd) &&
+			    acl_nfs4_has_extwho(aclp))
 				nd->nd_repstat = NFSERR_BADOWNER;
-			attrsum += aclsize;
-			break;
-		case NFSATTRBIT_XDACL:
-			/* Unless served, a number this server does not know. */
-			if (nfsrv_xdacl == 0 ||
-			    (nd->nd_flag & ND_NFSV41) == 0) {
-				nd->nd_repstat = NFSERR_ATTRNOTSUPP;
-				bitpos = NFSATTRBIT_MAX;
-				break;
-			}
-			/* na41_flag, RFC 8881 6.4.3.2: none is kept. */
-			NFSM_DISSECT(tl, u_int32_t *, NFSX_UNSIGNED);
-			attrsum += NFSX_UNSIGNED;
-			error = nfsrv_dissectacl(nd, aclp, true, false, &aceerr,
-			    &aclsize);
-			if (error)
-				goto nfsmout;
-			aceerr = nfsrv_aclsizeerr(nd, vp, aclp, aceerr);
-			if (aceerr && !nd->nd_repstat)
-				nd->nd_repstat = aceerr;
 			attrsum += aclsize;
 			break;
 		case NFSATTRBIT_DACL:
@@ -3439,7 +3435,7 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 			/*
 			 * The acl with its na41_flag and ACE4_INHERITED_ACE
 			 * (RFC 8881 6.4.3.2), of the same who values as the
-			 * acl (acl_nfs4_extwho).
+			 * acl (acl_nfs4_extwho, nfsrv_extwho()).
 			 */
 			error = nfsrv_dissectdacl(nd, aclp, true, &aceerr,
 			    &aclsize);
@@ -3449,7 +3445,8 @@ nfsv4_sattr(struct nfsrv_descript *nd, vnode_t vp, struct nfsvattr *nvap,
 			if (aceerr && !nd->nd_repstat)
 				nd->nd_repstat = aceerr;
 			if (!nd->nd_repstat && aclp != NULL &&
-			    acl_nfs4_extwho == 0 && acl_nfs4_has_extwho(aclp))
+			    acl_nfs4_extwho == 0 && !nfsrv_extwho(nd) &&
+			    acl_nfs4_has_extwho(aclp))
 				nd->nd_repstat = NFSERR_BADOWNER;
 			attrsum += aclsize;
 			break;
@@ -7210,11 +7207,18 @@ nfsrv_createaclperm(struct vnode *dvp, struct vnode *vp,
 	if (nfsrv_create_acl_asgiven != 0 || nfsrv_useacl == 0 ||
 	    attrbitp == NULL || aclp == NULL || aclp->acl_cnt == 0 ||
 	    (!NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
-	     !NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_DACL) &&
-	     !NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL)))
+	     !NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_DACL)))
 		return (0);
-	error = VOP_SETACL(vp, NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL) ?
-	    ACL_TYPE_NFS4X : ACL_TYPE_NFS4, aclp, cred, p);
+	/*
+	 * nfsv4_sattr() has refused the who values ACL_TYPE_NFS4 does not
+	 * have to a client that may not give them (nfsrv_extwho()), so an
+	 * ACL that has them is set whole; one that has none is a question of
+	 * WRITE_ACL either way, and nfsrv_fixattr() sets it as the client
+	 * sees ACLs.
+	 */
+	error = VOP_SETACL(vp, acl_nfs4_has_extwho(aclp) &&
+	    nfs_supportsxdacl(vp) != 0 ? ACL_TYPE_NFS4X : ACL_TYPE_NFS4,
+	    aclp, cred, p);
 	if (error != EPERM && error != EACCES)
 		return (0);
 	if (vp->v_type == VDIR)

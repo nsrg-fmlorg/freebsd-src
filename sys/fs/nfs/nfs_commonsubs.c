@@ -66,8 +66,6 @@ __enum_uint8(vtype) nv34tov_type[8]={ VNON, VREG, VDIR, VBLK, VCHR, VLNK, VSOCK,
 struct timeval nfsboottime;	/* Copy boottime once, so it never changes */
 int nfscl_ticks;
 int nfsrv_useacl = 1;
-/* vfs.nfsd.xdacl: serve the xdacl attribute; see nfsproto.h. */
-int nfsrv_xdacl = 0;
 /* vfs.nfsd.acl_choice and its number; see NFSATTRBM_ACLCHOICE in nfs.h. */
 int nfsrv_aclchoice = 0;
 int nfsrv_aclchoice_attr = NFSATTRBIT_ACLCHOICE_DEFAULT;
@@ -1947,24 +1945,6 @@ nfsv4_loadattr(struct nfsrv_descript *nd, vnode_t vp,
 			}
 			attrsum += NFSX_UNSIGNED;
 			break;
-		case NFSATTRBIT_XDACL:
-			/*
-			 * An nfsacl41, RFC 8881 6.4.3.2.  na41_flag is not kept
-			 * by this implementation and is not compared; the
-			 * ACEs are what the acl has.  Unless the server
-			 * serves it, a VERIFY of it is of a number the server
-			 * does not know, as in the default case below.
-			 */
-			if (compare && (nfsrv_xdacl == 0 ||
-			    (nd->nd_flag & ND_NFSV41) == 0)) {
-				if (!(*retcmpp))
-					*retcmpp = NFSERR_ATTRNOTSUPP;
-				bitpos = NFSATTRBIT_MAX;
-				break;
-			}
-			NFSM_DISSECT(tl, u_int32_t *, NFSX_UNSIGNED);
-			attrsum += NFSX_UNSIGNED;
-			/* FALLTHROUGH */
 		case NFSATTRBIT_ACL:
 			if (compare) {
 			  if (!(*retcmpp)) {
@@ -1980,16 +1960,15 @@ nfsv4_loadattr(struct nfsrv_descript *nd, vnode_t vp,
 				}
 				/*
 				 * VERIFY hands no ACL in: compare with the one
-				 * GETATTR would return, of the type of the
-				 * attribute (vp is locked by nfsrvd_verify()).
+				 * GETATTR would return to this client
+				 * (vp is locked by nfsrvd_verify()).
 				 * One that cannot be read is not the same.
 				 */
 				vaclp = aclp;
 				if (vaclp == NULL && vp != NULL) {
 				    vaclp = acl_alloc(M_WAITOK);
-				    if (VOP_GETACL(vp, bitpos == NFSATTRBIT_XDACL ?
-					ACL_TYPE_NFS4X : ACL_TYPE_NFS4, vaclp, cred,
-					p) != 0) {
+				    if (VOP_GETACL(vp, nfsrv_v4acltype(nd, vp),
+					vaclp, cred, p) != 0) {
 					acl_free(vaclp);
 					vaclp = NULL;
 				    }
@@ -2051,8 +2030,8 @@ nfsv4_loadattr(struct nfsrv_descript *nd, vnode_t vp,
 				}
 				vaclp = acl_alloc(M_WAITOK);
 				if (aceerr != 0 || vp == NULL ||
-				    VOP_GETACL(vp, ACL_TYPE_NFS4, vaclp, cred,
-				    p) != 0 ||
+				    VOP_GETACL(vp, nfsrv_v4acltype(nd, vp),
+				    vaclp, cred, p) != 0 ||
 				    nfsrv_compareacl(vaclp, naclp) ||
 				    (ACL_NFS4_FLAGS(vaclp) & ACL_NFS4F_BITS) !=
 				    (ACL_NFS4_FLAGS(naclp) & ACL_NFS4F_BITS))
@@ -3254,9 +3233,9 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 	struct nfsfsinfo fsinf;
 	struct timespec temptime;
 	NFSACL_T *aclp, *naclp = NULL, *paclp, *npaclp = NULL, *daclp;
-	NFSACL_T *ndaclp = NULL, *xaclp = NULL, *nxaclp = NULL;
+	NFSACL_T *ndaclp = NULL;
 	short irflag;
-	bool nowho, xdaclsupp, xdaclwanted;
+	bool nowho;
 	long aclchoice;
 #ifdef QUOTA
 	struct dqblk dqb;
@@ -3273,16 +3252,9 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 	 * If p is not NULL and cred is NULL, it is a client side callback
 	 * reply call.
 	 */
-	xdaclsupp = false;
 	if (p == NULL && cred == NULL) {
-		/* The client sets the xdacl only where the server has it. */
-		xdaclwanted = NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL);
 		NFSCLRNOTSETABLE_ATTRBIT(retbitp, nd);
 		/* Only one of the ACL types can be set for a call. */
-		if (xdaclwanted) {
-			NFSSETBIT_ATTRBIT(retbitp, NFSATTRBIT_XDACL);
-			xaclp = saclp;
-		}
 		if (NFSISSET_ATTRBIT(retbitp, NFSATTRBIT_ACL))
 			aclp = saclp;
 		else if (NFSISSET_ATTRBIT(retbitp, NFSATTRBIT_POSIXACCESSACL))
@@ -3297,22 +3269,6 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 		paclp = npaclp;
 		ndaclp = acl_alloc(M_WAITOK);
 		daclp = ndaclp;
-		/*
-		 * The xdacl is served where the file system carries what
-		 * ACL_TYPE_NFS4 does not, and is otherwise a number the
-		 * server does not know.
-		 */
-		if (nfsrv_xdacl != 0 && vp != NULL &&
-		    supports_nfsv4acls == SUPPACL_NFSV4 &&
-		    NFSVOPLOCK(vp, LK_SHARED) == 0) {
-			xdaclsupp = nfs_supportsxdacl(vp) != 0;
-			NFSVOPUNLOCK(vp);
-		}
-		if (xdaclsupp) {
-			nxaclp = acl_alloc(M_WAITOK);
-			xaclp = nxaclp;
-		} else
-			NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_XDACL);
 	}
 	/* What the file system says for ACL_Choice, or 0 if not served. */
 	aclchoice = 0;
@@ -3370,7 +3326,11 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 		supports_nfsv4acls != SUPPACL_NFSV4))) {
 		NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_SACL);
 	}
-	/* The dacl is the acl with its flags (RFC 8881 6.4.3.2). */
+	/*
+	 * The dacl is the acl with its flags (RFC 8881 6.4.3.2).  A client
+	 * that sent EXCHGID4_FLAG_SUPP_EXT_WHO, or one the export says is
+	 * to, sees all of the ACL, ACL_TYPE_NFS4X (nfsrv_v4acltype()).
+	 */
 	if (NFSISSET_ATTRBIT(retbitp, NFSATTRBIT_ACL) ||
 	    NFSISSET_ATTRBIT(retbitp, NFSATTRBIT_DACL)) {
 		if (nfsrv_useacl == 0 || ((cred != NULL || p != NULL) &&
@@ -3381,8 +3341,9 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 			if (NFSVOPLOCK(vp, LK_SHARED) == 0) {
 				error = VOP_ACCESSX(vp, VREAD_ACL, cred, p);
 				if (error == 0)
-					error = VOP_GETACL(vp, ACL_TYPE_NFS4,
-					    naclp, cred, p);
+					error = VOP_GETACL(vp, cred != NULL ?
+					    nfsrv_v4acltype(nd, vp) :
+					    ACL_TYPE_NFS4, naclp, cred, p);
 				NFSVOPUNLOCK(vp);
 			} else
 				error = NFSERR_PERM;
@@ -3406,29 +3367,6 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 				NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_ACL);
 				NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_DACL);
 			}
-		}
-	}
-
-	/* The xdacl is all of the ACL, ACL_TYPE_NFS4X. */
-	if (NFSISSET_ATTRBIT(retbitp, NFSATTRBIT_XDACL) && nxaclp != NULL) {
-		if (NFSVOPLOCK(vp, LK_SHARED) == 0) {
-			error = VOP_ACCESSX(vp, VREAD_ACL, cred, p);
-			if (error == 0)
-				error = VOP_GETACL(vp, ACL_TYPE_NFS4X, nxaclp,
-				    cred, p);
-			NFSVOPUNLOCK(vp);
-		} else
-			error = NFSERR_PERM;
-		nowho = (error == 0 && !nfsrv_aclhaswho(nxaclp));
-		if (error != 0 || nowho) {
-			if (reterr) {
-				nd->nd_repstat = nowho ?
-				    NFSERR_SERVERFAULT : NFSERR_ACCES;
-				free(fs, M_STATFS);
-				acl_free(nxaclp);
-				return (0);
-			}
-			NFSCLRBIT_ATTRBIT(retbitp, NFSATTRBIT_XDACL);
 		}
 	}
 
@@ -3496,8 +3434,6 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 		switch (bitpos) {
 		case NFSATTRBIT_SUPPORTEDATTRS:
 			NFSSETSUPP_ATTRBIT(&attrbits, nd);
-			if (!xdaclsupp)
-				NFSCLRBIT_ATTRBIT(&attrbits, NFSATTRBIT_XDACL);
 			if (nfsrv_useacl == 0 || ((cred != NULL || p != NULL)
 			    && supports_nfsv4acls != SUPPACL_NFSV4)) {
 			    NFSCLRBIT_ATTRBIT(&attrbits,NFSATTRBIT_ACLSUPPORT);
@@ -3598,13 +3534,6 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 		 */
 		case NFSATTRBIT_ACL:
 			retnum += nfsrv_buildacl(nd, aclp, vp->v_type, p);
-			break;
-		case NFSATTRBIT_XDACL:
-			/* na41_flag: none is kept, RFC 8881 6.4.3.2. */
-			NFSM_BUILD(tl, u_int32_t *, NFSX_UNSIGNED);
-			*tl = 0;
-			retnum += NFSX_UNSIGNED;
-			retnum += nfsrv_buildacl(nd, xaclp, vp->v_type, p);
 			break;
 		case NFSATTRBIT_DACL:
 			NFSM_BUILD(tl, u_int32_t *, NFSX_UNSIGNED);
@@ -3974,9 +3903,6 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 			NFSSETSUPP_ATTRBIT(&attrbits, nd);
 			NFSCLRNOTSETABLE_ATTRBIT(&attrbits, nd);
 			NFSCLRBIT_ATTRBIT(&attrbits, NFSATTRBIT_TIMEACCESSSET);
-			/* As the acl is (RFC 8881 5.8.1.14). */
-			if (!xdaclsupp)
-				NFSCLRBIT_ATTRBIT(&attrbits, NFSATTRBIT_XDACL);
 			retnum += nfsrv_putattrbit(nd, &attrbits);
 			break;
 		case NFSATTRBIT_FSLAYOUTTYPE:
@@ -4071,8 +3997,6 @@ nfsv4_fillattr(struct nfsrv_descript *nd, struct mount *mp, vnode_t vp,
 	}
 	if (naclp != NULL)
 		acl_free(naclp);
-	if (nxaclp != NULL)
-		acl_free(nxaclp);
 	if (npaclp != NULL)
 		acl_free(npaclp);
 	if (ndaclp != NULL)

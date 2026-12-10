@@ -822,8 +822,9 @@ nfs_supportsnfsv4acls(struct vnode *vp)
 }
 
 /*
- * Determine if the file system has ACL_TYPE_NFS4X, which the xdacl
- * attribute is.  Return 1 if it does, 0 otherwise.
+ * Determine if the file system has ACL_TYPE_NFS4X, all of an ACL, the who
+ * values RFC 8881 6.2.1.5 does not list included.  Return 1 if it does,
+ * 0 otherwise.
  */
 int
 nfs_supportsxdacl(struct vnode *vp)
@@ -839,6 +840,39 @@ nfs_supportsxdacl(struct vnode *vp)
 	if (error == 0 && retval != 0)
 		return (1);
 	return (0);
+}
+
+/*
+ * Whether the server is to show this request the who values RFC 8881
+ * 6.2.1.5 does not list (OWNER_RIGHTS@, CREATOR_OWNER@, CREATOR_GROUP@)
+ * in the acl and the dacl, and set them as given.  A client says it
+ * handles them with the EXCHGID4_FLAG_SUPP_EXT_WHO it sent in its
+ * EXCHANGE_ID (ND_EXTWHOCL, set at its SEQUENCE); one that did not, and
+ * an NFSv4.0 one, which has no EXCHANGE_ID, would drop or destroy them.
+ * The export's -extwho=new or -extwho=old overrides that either way;
+ * nfsrvd_compound() puts the outcome for the current FH in ND_EXTWHO.
+ */
+bool
+nfsrv_extwho(struct nfsrv_descript *nd)
+{
+
+	return ((nd->nd_flag & (ND_NFSCL | ND_NFSV4 | ND_EXTWHO)) ==
+	    (ND_NFSV4 | ND_EXTWHO));
+}
+
+/*
+ * The type the server reads and sets the acl and the dacl as for this
+ * request: ACL_TYPE_NFS4X where nfsrv_extwho() says so and the file
+ * system has it, else ACL_TYPE_NFS4, which leaves those who values out,
+ * keeps them where they were, and refuses them (acl_nfs4_extwho).
+ */
+acl_type_t
+nfsrv_v4acltype(struct nfsrv_descript *nd, struct vnode *vp)
+{
+
+	if (vp != NULL && nfsrv_extwho(nd) && nfs_supportsxdacl(vp) != 0)
+		return (ACL_TYPE_NFS4X);
+	return (ACL_TYPE_NFS4);
 }
 
 /*
