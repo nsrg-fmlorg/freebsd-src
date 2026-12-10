@@ -63,11 +63,11 @@ _nfs4_acl_strip_np(const acl_t aclp, int canonical_six)
 }
 
 /*
- * Add ACL_READ_EXT_ATTRS to the ALLOW entries that have ACL_READ_DATA,
- * as ZFS makes them; see acl_is_trivial_np().
+ * Take ACL_READ_EXT_ATTRS off the ALLOW entries that have ACL_READ_DATA;
+ * see acl_is_trivial_np().
  */
 static void
-_nfs4_add_read_ext_attrs(acl_t aclp)
+_nfs4_drop_read_ext_attrs(acl_t aclp)
 {
 	struct acl_entry *entry;
 	int i;
@@ -76,7 +76,7 @@ _nfs4_add_read_ext_attrs(acl_t aclp)
 		entry = &aclp->ats_acl.acl_entry[i];
 		if (entry->ae_entry_type == ACL_ENTRY_TYPE_ALLOW &&
 		    (entry->ae_perm & ACL_READ_DATA) != 0)
-			entry->ae_perm |= ACL_READ_EXT_ATTRS;
+			entry->ae_perm &= ~ACL_READ_EXT_ATTRS;
 	}
 }
 
@@ -174,7 +174,7 @@ acl_strip_np(const acl_t aclp, int recalculate_mask)
 int
 acl_is_trivial_np(const acl_t aclp, int *trivialp)
 {
-	acl_t tmpacl;
+	acl_t cmpacl, tmpacl;
 	int differs;
 
 	if (aclp == NULL || trivialp == NULL) {
@@ -202,31 +202,35 @@ acl_is_trivial_np(const acl_t aclp, int *trivialp)
 		}
 			
 		/*
+		 * ZFS, following draft-ietf-nfsv4-acls-update-06 6.3, puts
+		 * ACL_READ_EXT_ATTRS in the entries it makes from the read
+		 * bits of the mode (unless vfs.zfs.acl_trivial_old is set),
+		 * and such an entry stays when others are set beside it.  It
+		 * says no more than the read bit, so it is left out of the
+		 * comparison.  The kernel's acl_nfs4_is_trivial() is left as
+		 * it is: UFS asks it whether to drop the stored ACL, and
+		 * would lose a bit it was given.
+		 */
+		cmpacl = acl_dup(aclp);
+		if (cmpacl == NULL)
+			return (-1);
+		_nfs4_drop_read_ext_attrs(cmpacl);
+
+		/*
 		 * Calculate trivial ACL - using acl_strip_np(3) - and compare
 		 * with the original.
 		 */
-		tmpacl = _nfs4_acl_strip_np(aclp, 0);
-		if (tmpacl == NULL)
+		tmpacl = _nfs4_acl_strip_np(cmpacl, 0);
+		if (tmpacl == NULL) {
+			acl_free(cmpacl);
 			return (-1);
-
-		differs = _acl_differs(aclp, tmpacl);
-		if (differs != 0) {
-			/*
-			 * ZFS, following draft-ietf-nfsv4-acls-update-06
-			 * 6.3, puts ACL_READ_EXT_ATTRS in the entries it
-			 * makes from the read bits of the mode (unless
-			 * vfs.zfs.acl_trivial_old is set).  Such an ACL
-			 * says no more than the mode either.  The kernel's
-			 * acl_nfs4_is_trivial() is left as it is: UFS asks
-			 * it whether to drop the stored ACL, and would lose
-			 * a bit it was given.
-			 */
-			_nfs4_add_read_ext_attrs(tmpacl);
-			differs = _acl_differs(aclp, tmpacl);
 		}
+
+		differs = _acl_differs(cmpacl, tmpacl);
 		acl_free(tmpacl);
 
 		if (differs == 0) {
+			acl_free(cmpacl);
 			*trivialp = 1;
 			return (0);
 		}
@@ -234,12 +238,15 @@ acl_is_trivial_np(const acl_t aclp, int *trivialp)
 		/*
 		 * Try again with an old-style, "canonical six" trivial ACL.
 		 */
-		tmpacl = _nfs4_acl_strip_np(aclp, 1);
-		if (tmpacl == NULL)
+		tmpacl = _nfs4_acl_strip_np(cmpacl, 1);
+		if (tmpacl == NULL) {
+			acl_free(cmpacl);
 			return (-1);
+		}
 
-		differs = _acl_differs(aclp, tmpacl);
+		differs = _acl_differs(cmpacl, tmpacl);
 		acl_free(tmpacl);
+		acl_free(cmpacl);
 
 		if (differs)
 			*trivialp = 0;
