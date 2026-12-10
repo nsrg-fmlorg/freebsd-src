@@ -153,8 +153,16 @@ nfsrv_dissectace41(struct nfsrv_descript *nd, struct acl_entry *acep,
 	}
 	if (gotid == 0) {
 		if (flag & NFSV4ACE_IDENTIFIERGROUP) {
+			char *at = memchr(name, '@', len);
+
 			acep->ae_tag = ACL_GROUP;
 			aceerr = nfsv4_strtogid(nd, name, len, &gid);
+			/*
+			 * nfsv4_strtogid() cuts a domain it knows off the
+			 * name in place; the user lookup below needs it.
+			 */
+			if (at != NULL)
+				*at = '@';
 			if (aceerr == 0)
 				acep->ae_id = (uid_t)gid;
 			/*
