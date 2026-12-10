@@ -229,8 +229,8 @@ jobs:
           # setfacl; with vfs.zfs.acl_mode_old=1 the rest of draft-06 has
           # to give what the release gives, and with 0 only the rwx bits of
           # ls -l may differ (10.5), never the "+" or a mv.
-          ssh freebsd 'sysctl vfs.zfs.acl_mode_old=1; REGTAG=d6m1 sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-d6m1.txt 2> out/regress-d6m1.err || true
-          ssh freebsd 'sysctl vfs.zfs.acl_mode_old=0; REGTAG=d6 sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-d6.txt 2> out/regress-d6.err || true
+          ssh freebsd 'sysctl vfs.zfs.acl_mode_old=1 >&2; REGTAG=d6m1 sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-d6m1.txt 2> out/regress-d6m1.err || true
+          ssh freebsd 'sysctl vfs.zfs.acl_mode_old=0 >&2; REGTAG=d6 sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-d6.txt 2> out/regress-d6.err || true
           scp -q 'freebsd:/var/tmp/or/out/regress-d6*-*.err' out/ || true
           echo "--- tests/sys/acl, release against built with the draft-06 switches as they come"
           diff -u out/regress-stock.txt out/regress-d6m1.txt | tee out/regress-d6m1.diff && echo "regress, acl_mode_old=1: the same" || true
@@ -325,13 +325,13 @@ jobs:
           done
           # Apart from the name rsync makes up, and 05.sh that only the
           # built setfacl can run.
-          t=$(sed 's/\.f\.[A-Za-z0-9]\{6\}/.f.X/' out/control-stock.txt | diff - <(sed 's/\.f\.[A-Za-z0-9]\{6\}/.f.X/' out/control-built.txt) | wc -l)
+          t=$(sed 's/\.f\.[A-Za-z0-9]\{6\}/.f.X/' out/control-stock.txt | diff - <(sed 's/\.f\.[A-Za-z0-9]\{6\}/.f.X/' out/control-built.txt) | wc -l || true)
           echo "control: $t lines differ"; [ "$t" = 0 ] || bad=1
-          t=$(sed '/^### 05.sh/,$d' out/regress-built.txt | diff out/regress-stock.txt - | wc -l)
+          t=$(sed '/^### 05.sh/,$d' out/regress-built.txt | diff out/regress-stock.txt - | wc -l || true)
           echo "regress: $t lines differ"; [ "$t" = 0 ] || bad=1
           # The same with the draft-06 switches as they come: the "+" of
           # ls -l and the mv from ZFS to UFS (acl_is_trivial_np()).
-          t=$(sed '/^### 05.sh/,$d' out/regress-d6m1.txt | diff out/regress-stock.txt - | wc -l)
+          t=$(sed '/^### 05.sh/,$d' out/regress-d6m1.txt | diff out/regress-stock.txt - | wc -l || true)
           echo "regress, draft-06 with acl_mode_old=1: $t lines differ"; [ "$t" = 0 ] || bad=1
           # With acl_mode_old=0: a failed mv, or an ls -l whose "+" is not
           # what the test wants, of the failures that are not the release's.
@@ -343,7 +343,7 @@ jobs:
               END { print bad + 0 }')
           echo "regress, draft-06: $t failed mv or wrong +"; [ "$t" = 0 ] || bad=1
           grep -h -A1 -- '\$ ls .*-- failed' out/regress-d6-0[0-4].err | grep ' != ' | sort | uniq -c
-          t=$(grep -c '^FAILED' out/d6-local.txt)
+          t=$(grep -c '^FAILED' out/d6-local.txt || true)
           echo "d6-local: $t FAILED"; [ "$t" = 0 ] || bad=1
           exit $bad
       - name: Kernel messages
