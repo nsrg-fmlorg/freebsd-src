@@ -159,4 +159,26 @@ for c in /usr/bin/tar $B/bsdtar; do
 	ck "$c -x f0 into the area keeps the inherited OWNER_RIGHTS@" $(next /tank/s2/area/f0) 1
 done
 
+echo; echo "### star"
+STAR="env LD_PRELOAD=$O/lib/libacltree.so $B/star"
+src $S
+for c in /usr/local/bin/star "$STAR"; do
+	n=$(echo $c | sed 's/.* //; s,.*/,,')x; a=$X/star-$n.tar
+	[ "$c" = /usr/local/bin/star ] && n=release && a=$X/star-release.tar
+	run $c -c -acl artype=exustar f=$a -C $S f1 d1 f0
+	echo "  ACL records:"; strings $a | grep -a 'SCHILY.acl' | sed 's/^/    /'
+done
+ck "release star puts no owner_rights@ in" "$(strings $X/star-release.tar | grep -c 'owner_rights@')" 0
+ck "built star puts owner_rights@ in (f1, d1)" "$(strings $X/star-starx.tar | grep -c 'owner_rights@')" 2
+for t in /tank/s2 /tank2 /ufs4 /tmpfs; do
+	D=$t/st; rm -rf $D; mkdir -p $D
+	(cd $D && run $STAR -x -acl -p f=$X/star-starx.tar); r=$?
+	for o in f1 d1 f0; do echo "    $o: $(whole $D/$o)"; done
+	[ $t = /tank/s2 ] && { ck "star -x to $t: f1" $(next $D/f1) 1; ck "star -x to $t: d1" $(next $D/d1) 3; }
+done
+area /tank/s2/area; (cd /tank/s2/area && run $STAR -x -acl -p f=$X/star-starx.tar f0)
+ck "star -x f0 into the area keeps the inherited OWNER_RIGHTS@" $(next /tank/s2/area/f0) 1
+echo "--- rsync -A (POSIX.1e ACLs only)"
+D=/tank/s2/rs; rm -rf $D; mkdir -p $D; run rsync -aA $S/f1 $D/; echo "    $(whole $D/f1)"
+
 echo; echo "unexpected: $U"

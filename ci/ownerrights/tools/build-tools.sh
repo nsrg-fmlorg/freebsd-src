@@ -48,6 +48,14 @@ ln -sf libsunacl.so.1 $L/lib/libsunacl.so
 cp $E/libsunacl/sunacl.h $L/include/
 ls -l $L/lib $L/include
 
+echo "=== star, run with the tree's acl(3) put in front of libc's"
+cc -shared -o $O/lib/libacltree.so $O/obj/aclpic/*.o
+(cd $E/schilytools && make COPTX="-I$I" >$O/out/star-build.log 2>&1) ||
+    { grep -n 'error' $O/out/star-build.log | head -20; tail -20 $O/out/star-build.log; exit 1; }
+st=$(find $E/schilytools/star/OBJ -name star -type f | head -1)
+cp $st $O/bin/star
+LD_PRELOAD=$O/lib/libacltree.so $O/bin/star -version 2>&1 | head -2
+
 echo "=== libarchive (bsdtar)"
 mkdir -p $O/obj/la
 (cd $O/obj/la && cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
