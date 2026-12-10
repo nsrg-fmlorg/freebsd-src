@@ -805,6 +805,13 @@ aclmode(char *buf, const FTSENT *p)
 		if (ret > 0) {
 			type = ACL_TYPE_NFS4;
 			supports_acls = 1;
+			/*
+			 * ACL_TYPE_NFS4 leaves out OWNER_RIGHTS@ and the
+			 * other entries of draft-ietf-nfsv4-acls-update, so
+			 * an ACL with nothing else would look trivial.
+			 */
+			if (lpathconf(name, _PC_ACL_NFS4X) > 0)
+				type = ACL_TYPE_NFS4X;
 		} else if (ret < 0 && errno != EINVAL) {
 			warn("%s", name);
 			return;
