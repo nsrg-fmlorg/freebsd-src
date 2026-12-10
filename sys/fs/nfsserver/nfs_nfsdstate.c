@@ -6358,6 +6358,9 @@ nfsrv_checksequence(struct nfsrv_descript *nd, uint32_t sequenceid,
 	sep->sess_clp->lc_expiry = nfsrv_leaseexpiry();
 	nd->nd_clientid.qval = sep->sess_clp->lc_clientid.qval;
 	nd->nd_flag |= ND_IMPLIEDCLID;
+	/* Its EXCHANGE_ID had EXCHGID4_FLAG_SUPP_EXT_WHO (nfsrv_extwho()). */
+	if ((sep->sess_clp->lc_flags & LCL_EXTWHO) != 0)
+		nd->nd_flag |= ND_EXTWHOCL;
 
 	/* Handle the SP4_MECH_CRED case for NFSv4.1/4.2. */
 	if ((sep->sess_clp->lc_flags & LCL_MACHCRED) != 0 &&

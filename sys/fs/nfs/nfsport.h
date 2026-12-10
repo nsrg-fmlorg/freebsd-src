@@ -1042,6 +1042,8 @@ void ncl_copy_vattr(struct vnode *vp, struct vattr *dst, struct vattr *src);
 #define	NFSSTA_OPENMODE		0x00200000  /* Must use correct open mode */
 #define	NFSSTA_CASEINSENSITIVE	0x00400000  /* Case insensitive fs */
 #define	NFSSTA_FLEXFILE		0x00800000  /* Use Flex File Layout */
+#define	NFSSTA_EXTWHO		0x01000000  /* Server takes EXCHGID4_FLAG_SUPP_EXT_WHO */
+#define	NFSSTA_NOEXTWHO		0x02000000  /* Server refused it: send it no more */
 #define	NFSSTA_NOLAYOUTCOMMIT	0x04000000  /* Don't do LayoutCommit */
 #define	NFSSTA_SESSPERSIST	0x08000000  /* Has a persistent session */
 #define	NFSSTA_TIMEO		0x10000000  /* Experiencing a timeout */

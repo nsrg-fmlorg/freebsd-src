@@ -5435,8 +5435,14 @@ nfsrpc_getacl(struct vnode *vp, acl_type_t acltype, struct ucred *cred,
 	if (!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr, NFSATTRBIT_ACL) &&
 	    acltype == ACL_TYPE_NFS4)
 		return (EOPNOTSUPP);
-	if (!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr, NFSATTRBIT_XDACL) &&
-	    acltype == ACL_TYPE_NFS4X)
+	/*
+	 * ACL_TYPE_NFS4X is the acl where the server takes
+	 * EXCHGID4_FLAG_SUPP_EXT_WHO and so shows all of it (NFSSTA_EXTWHO);
+	 * elsewhere the server leaves out what that type has more.
+	 */
+	if (acltype == ACL_TYPE_NFS4X &&
+	    (!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr, NFSATTRBIT_ACL) ||
+	     (nmp->nm_state & NFSSTA_EXTWHO) == 0))
 		return (EOPNOTSUPP);
 	if ((!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr,
 	    NFSATTRBIT_POSIXACCESSACL) ||
@@ -5446,10 +5452,8 @@ nfsrpc_getacl(struct vnode *vp, acl_type_t acltype, struct ucred *cred,
 		return (EOPNOTSUPP);
 	NFSCL_REQSTART(nd, NFSPROC_GETACL, vp, cred);
 	NFSZERO_ATTRBIT(&attrbits);
-	if (acltype == ACL_TYPE_NFS4)
+	if (acltype == ACL_TYPE_NFS4 || acltype == ACL_TYPE_NFS4X)
 		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_ACL);
-	else if (acltype == ACL_TYPE_NFS4X)
-		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_XDACL);
 	else if (acltype == ACL_TYPE_ACCESS)
 		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_POSIXACCESSACL);
 	else
@@ -5465,6 +5469,13 @@ nfsrpc_getacl(struct vnode *vp, acl_type_t acltype, struct ucred *cred,
 	else
 		error = nd->nd_repstat;
 	m_freem(nd->nd_mrep);
+	/*
+	 * A server that shows all of the ACL shows it to ACL_TYPE_NFS4 too;
+	 * that type is what the server leaves out (acl_nfs4_extwho).
+	 */
+	if (error == 0 && acltype == ACL_TYPE_NFS4 &&
+	    (nmp->nm_state & NFSSTA_EXTWHO) != 0 && acl_nfs4_extwho == 0)
+		acl_nfs4_strip_extwho(aclp);
 	return (error);
 }
 
@@ -5485,8 +5496,9 @@ nfsrpc_setacl(struct vnode *vp, acl_type_t acltype, struct ucred *cred,
 	if (!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr, NFSATTRBIT_ACL) &&
 	    acltype == ACL_TYPE_NFS4)
 		return (EOPNOTSUPP);
-	if (!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr, NFSATTRBIT_XDACL) &&
-	    acltype == ACL_TYPE_NFS4X)
+	if (acltype == ACL_TYPE_NFS4X &&
+	    (!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr, NFSATTRBIT_ACL) ||
+	     (nmp->nm_state & NFSSTA_EXTWHO) == 0))
 		return (EOPNOTSUPP);
 	if ((!NFSISSET_ATTRBIT(&np->n_vattr.na_suppattr,
 	    NFSATTRBIT_POSIXACCESSACL) ||
@@ -5498,6 +5510,33 @@ nfsrpc_setacl(struct vnode *vp, acl_type_t acltype, struct ucred *cred,
 	if ((acltype == ACL_TYPE_NFS4 || acltype == ACL_TYPE_NFS4X) &&
 	    !nfsrv_aclhaswho(aclp))
 		return (EINVAL);
+	/*
+	 * Where the server shows all of the ACL, ACL_TYPE_NFS4 is done here
+	 * as a file system does it (acl_nfs4_extwho): the entries it does
+	 * not show are refused, and those the object has are put back where
+	 * they were.  Between reading them and setting the ACL, another
+	 * client may change the ACL; the server sets what this one sends.
+	 */
+	if (acltype == ACL_TYPE_NFS4 && (nmp->nm_state & NFSSTA_EXTWHO) != 0 &&
+	    acl_nfs4_extwho == 0) {
+		struct acl *oldaclp, *newaclp;
+
+		if (acl_nfs4_has_extwho(aclp))
+			return (EINVAL);
+		oldaclp = acl_alloc(M_WAITOK);
+		error = nfsrpc_getacl(vp, ACL_TYPE_NFS4X, cred, p, oldaclp);
+		if (error == 0) {
+			newaclp = acl_alloc(M_WAITOK);
+			*newaclp = *aclp;
+			error = acl_nfs4_keep_extwho(oldaclp, newaclp);
+			if (error == 0)
+				error = nfsrpc_setattr(vp, NULL, newaclp,
+				    ACL_TYPE_NFS4X, cred, p, NULL, NULL);
+			acl_free(newaclp);
+		}
+		acl_free(oldaclp);
+		return (error);
+	}
 	error = nfsrpc_setattr(vp, NULL, aclp, acltype, cred, p, NULL, NULL);
 	return (error);
 }
@@ -5519,10 +5558,9 @@ nfsrpc_setaclrpc(struct vnode *vp, struct ucred *cred, NFSPROC_T *p,
 	NFSCL_REQSTART(nd, NFSPROC_SETACL, vp, cred);
 	nfsm_stateidtom(nd, stateidp, NFSSTATEID_PUTSTATEID);
 	NFSZERO_ATTRBIT(&attrbits);
-	if (aclt == ACL_TYPE_NFS4)
+	/* ACL_TYPE_NFS4X goes as the acl (nfsrpc_setacl()). */
+	if (aclt == ACL_TYPE_NFS4 || aclt == ACL_TYPE_NFS4X)
 		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_ACL);
-	else if (aclt == ACL_TYPE_NFS4X)
-		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_XDACL);
 	else if (aclt == ACL_TYPE_ACCESS)
 		NFSSETBIT_ATTRBIT(&attrbits, NFSATTRBIT_POSIXACCESSACL);
 	else
@@ -5551,11 +5589,26 @@ nfsrpc_exchangeid(struct nfsmount *nmp, struct nfsclclient *clp,
 	struct nfsrv_descript *nd = &nfsd;
 	struct nfsclds *dsp;
 	struct timespec verstime;
+	uint32_t extwho;
 	int error, len;
 
 	*dspp = NULL;
 	if (minorvers == 0)
 		minorvers = nmp->nm_minorvers;
+	/*
+	 * To the metadata server, say that this client handles the ACE who
+	 * values RFC 8881 6.2.1.5 does not list, with the flag
+	 * vfs.nfs.exchid_extwho sets (none is assigned).  A server that
+	 * does not know the flag answers NFS4ERR_INVAL (RFC 8881 18.35.3),
+	 * which RFC 8178 4.4.3 lets the client take for just that; send the
+	 * EXCHANGE_ID again without it, and to that server no more until
+	 * the next mount.
+	 */
+	extwho = 0;
+	if ((exchflags & NFSV4EXCH_USEPNFSMDS) != 0 &&
+	    nfscl_exchid_extwho != 0 && (nmp->nm_state & NFSSTA_NOEXTWHO) == 0)
+		extwho = nfscl_exchid_extwho;
+tryagain:
 	nfscl_reqstart(nd, NFSPROC_EXCHANGEID, nmp, NULL, 0, NULL, NULL,
 	    NFS_VER4, minorvers, NULL);
 	NFSM_BUILD(tl, uint32_t *, 2 * NFSX_UNSIGNED);
@@ -5564,7 +5617,7 @@ nfsrpc_exchangeid(struct nfsmount *nmp, struct nfsclclient *clp,
 	(void) nfsm_strtom(nd, clp->nfsc_id, clp->nfsc_idlen);
 
 	NFSM_BUILD(tl, uint32_t *, 3 * NFSX_UNSIGNED);
-	*tl++ = txdr_unsigned(exchflags);
+	*tl++ = txdr_unsigned(exchflags | extwho);
 	*tl++ = txdr_unsigned(NFSV4EXCH_SP4NONE);
 
 	/* Set the implementation id4 */
@@ -5582,6 +5635,14 @@ nfsrpc_exchangeid(struct nfsmount *nmp, struct nfsclclient *clp,
 	    (int)nd->nd_repstat);
 	if (error != 0)
 		return (error);
+	if (nd->nd_repstat == NFSERR_INVAL && extwho != 0) {
+		m_freem(nd->nd_mrep);
+		NFSLOCKMNT(nmp);
+		nmp->nm_state |= NFSSTA_NOEXTWHO;
+		NFSUNLOCKMNT(nmp);
+		extwho = 0;
+		goto tryagain;
+	}
 	if (nd->nd_repstat == 0) {
 		NFSM_DISSECT(tl, uint32_t *, 6 * NFSX_UNSIGNED + NFSX_HYPER);
 		len = fxdr_unsigned(int, *(tl + 7));
@@ -5598,6 +5659,15 @@ nfsrpc_exchangeid(struct nfsmount *nmp, struct nfsclclient *clp,
 		dsp->nfsclds_sess.nfsess_sequenceid =
 		    fxdr_unsigned(uint32_t, *tl++);
 		v41flags = fxdr_unsigned(uint32_t, *tl);
+		/* The server shows this client all of an ACL. */
+		if ((exchflags & NFSV4EXCH_USEPNFSMDS) != 0) {
+			NFSLOCKMNT(nmp);
+			if (extwho != 0 && (v41flags & extwho) != 0)
+				nmp->nm_state |= NFSSTA_EXTWHO;
+			else
+				nmp->nm_state &= ~NFSSTA_EXTWHO;
+			NFSUNLOCKMNT(nmp);
+		}
 		if ((v41flags & NFSV4EXCH_USEPNFSMDS) != 0 &&
 		    NFSHASPNFSOPT(nmp)) {
 			NFSCL_DEBUG(1, "set PNFS\n");

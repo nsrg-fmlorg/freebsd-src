@@ -1761,7 +1761,8 @@ nfsrv_fixattr(struct nfsrv_descript *nd, vnode_t vp,
 	    nfsrv_useacl != 0 && aclp != NULL && aclp->acl_cnt > 0) {
 		/* ACL4_PROTECTED, as in nfsrvd_setattr(). */
 		ACL_NFS4_FLAGS(aclp) = ACL_NFS4F_ACLATTR;
-		error = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4, tcred, p);
+		error = nfsrv_setacl(vp, aclp, nfsrv_v4acltype(nd, vp), tcred,
+		    p);
 		if (error != 0)
 			NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_ACL);
 	} else
@@ -1769,18 +1770,12 @@ nfsrv_fixattr(struct nfsrv_descript *nd, vnode_t vp,
 	/* The dacl, with its flags (nfsrv_dissectdacl()). */
 	if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_DACL) &&
 	    nfsrv_useacl != 0 && aclp != NULL && aclp->acl_cnt > 0) {
-		error = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4, tcred, p);
+		error = nfsrv_setacl(vp, aclp, nfsrv_v4acltype(nd, vp), tcred,
+		    p);
 		if (error != 0)
 			NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_DACL);
 	} else
 		NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_DACL);
-	if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_XDACL) &&
-	    nfsrv_useacl != 0 && aclp != NULL && aclp->acl_cnt > 0) {
-		error = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4X, tcred, p);
-		if (error != 0)
-			NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_XDACL);
-	} else
-		NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_XDACL);
 	if (tcred != nd->nd_cred)
 		NFSFREECRED(tcred);
 	if (NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_POSIXACCESSACL) &&
@@ -1803,7 +1798,6 @@ nfsrv_fixattr(struct nfsrv_descript *nd, vnode_t vp,
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_ACL);
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_DACL);
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_SACL);
-	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_XDACL);
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_POSIXACCESSACL);
 	NFSCLRBIT_ATTRBIT(attrbitp, NFSATTRBIT_POSIXDEFAULTACL);
 #endif

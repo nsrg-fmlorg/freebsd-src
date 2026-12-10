@@ -445,10 +445,13 @@ int nfsvno_pathconf(vnode_t, int, long *, struct ucred *, NFSPROC_T *);
 int nfsrv_atroot(vnode_t, uint64_t *);
 int nfs_supportsnfsv4acls(vnode_t);
 int nfs_supportsxdacl(vnode_t);
+bool nfsrv_extwho(struct nfsrv_descript *);
+acl_type_t nfsrv_v4acltype(struct nfsrv_descript *, vnode_t);
 int nfsrv_createaclperm(vnode_t, vnode_t, struct componentname *,
     nfsattrbit_t *, NFSACL_T *, struct ucred *, NFSPROC_T *);
 extern int nfsrv_create_acl_asgiven;
-extern int nfsrv_xdacl;
+extern int nfsrv_exchid_extwho;
+extern int nfscl_exchid_extwho;
 extern int nfsrv_aclchoice;
 extern int nfsrv_aclchoice_attr;
 int nfs_supportsposixacls(struct vnode *);

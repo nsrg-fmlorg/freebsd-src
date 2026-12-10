@@ -95,6 +95,37 @@ SYSCTL_INT(_vfs_nfs, OID_AUTO, fileid_maxwarnings, CTLFLAG_RWTUN,
     "Limit fileid corruption warnings; 0 is off; -1 is unlimited");
 static volatile int ncl_fileid_nwarnings;
 
+/*
+ * The EXCHANGE_ID flag that says this client handles the ACE who values
+ * RFC 8881 6.2.1.5 does not list (NFSV4EXCH_SUPPEXTWHO_TENTATIVE in
+ * nfsproto.h); 0, the default, sends none.  It must be the bit the
+ * server's administrator chose.  Where the server answers with it,
+ * ACL_TYPE_NFS4X is the acl (nfsrpc_getacl()).  It takes effect at the
+ * next EXCHANGE_ID, which a mount does.
+ */
+int nfscl_exchid_extwho = 0;
+
+static int
+sysctl_exchid_extwho(SYSCTL_HANDLER_ARGS)
+{
+	int error, n;
+
+	n = nfscl_exchid_extwho;
+	error = sysctl_handle_int(oidp, &n, 0, req);
+	if (error != 0 || req->newptr == NULL)
+		return (error);
+	/* One bit, of none that RFC 8881 18.35.1 or RFC 7862 14.1.1 assign. */
+	if (n != 0 && (!powerof2((uint32_t)n) ||
+	    ((uint32_t)n & NFSV4EXCH_ASSIGNED) != 0))
+		return (EINVAL);
+	nfscl_exchid_extwho = n;
+	return (0);
+}
+SYSCTL_PROC(_vfs_nfs, OID_AUTO, exchid_extwho,
+    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0,
+    sysctl_exchid_extwho, "I",
+    "EXCHANGE_ID flag saying this client handles all ACE who values, or 0");
+
 static void nfscl_warn_fileid(struct nfsmount *, struct nfsvattr *,
     struct nfsvattr *);
 

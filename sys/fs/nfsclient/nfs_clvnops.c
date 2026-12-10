@@ -4748,9 +4748,13 @@ nfs_pathconf(struct vop_pathconf_args *ap)
 			*ap->a_retval = 0;
 		break;
 	case _PC_ACL_NFS4X:
-		/* ACL_TYPE_NFS4X is the xdacl, where the server has it. */
+		/*
+		 * ACL_TYPE_NFS4X is the acl, where the server shows all of
+		 * it (nfsrpc_getacl()).
+		 */
 		if (NFS_ISV4(vp) && nfsrv_useacl != 0 && attrflag != 0 &&
-		    NFSISSET_ATTRBIT(&nfsva.na_suppattr, NFSATTRBIT_XDACL))
+		    NFSISSET_ATTRBIT(&nfsva.na_suppattr, NFSATTRBIT_ACL) &&
+		    (VFSTONFS(vp->v_mount)->nm_state & NFSSTA_EXTWHO) != 0)
 			*ap->a_retval = 1;
 		else
 			*ap->a_retval = 0;

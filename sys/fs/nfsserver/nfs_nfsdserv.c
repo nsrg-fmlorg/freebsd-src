@@ -292,10 +292,6 @@ nfsrvd_getattr(struct nfsrv_descript *nd, int isdgram,
 				NFSCLRBIT_ATTRBIT(&tmpbits, NFSATTRBIT_ACL);
 				accmode |= VREAD_ACL;
 			}
-			if (NFSISSET_ATTRBIT(&tmpbits, NFSATTRBIT_XDACL)) {
-				NFSCLRBIT_ATTRBIT(&tmpbits, NFSATTRBIT_XDACL);
-				accmode |= VREAD_ACL;
-			}
 			if (NFSISSET_ATTRBIT(&tmpbits, NFSATTRBIT_DACL)) {
 				NFSCLRBIT_ATTRBIT(&tmpbits, NFSATTRBIT_DACL);
 				accmode |= VREAD_ACL;
@@ -547,7 +543,9 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 	 * ACL is not: an ACL the file inherited, OWNER_RIGHTS@ in it, is
 	 * what the file was made with, and the one Setattr is not to undo
 	 * it (see nfsrv_create_acl_asgiven).  With that set, the acl is set
-	 * so as well, as before; the xdacl never is.
+	 * so as well, as before, but as ACL_TYPE_NFS4 even for a client
+	 * shown all of the ACL (nfsrv_extwho()), so that the inherited
+	 * OWNER_RIGHTS@ stays.
 	 */
 	if (nd->nd_repstat == 0 && (nd->nd_flag & ND_NFSV4) != 0 &&
 	    nva2.na_uid == nd->nd_cred->cr_uid &&
@@ -672,17 +670,18 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 
 #ifdef NFS4_ACL_EXTATTR_NAME
 	    /*
-	     * An acl, dacl or xdacl of no ACE says there is no ACL
+	     * An acl or dacl of no ACE says there is no ACL
 	     * (draft-ietf-nfsv4-acls-update-06 5.2, L1612): the object gets
 	     * the ACL its mode makes, which the mode set just before has
 	     * made already (RFC 8881 6.4.1.3).  Set as ACL_TYPE_NFS4, it
-	     * leaves the entries that type does not show (acl_nfs4_extwho).
+	     * leaves the entries that type does not show (acl_nfs4_extwho);
+	     * a client shown all of the ACL (nfsrv_v4acltype()) has them
+	     * go too.
 	     * Before, it was set as given, a no-op that returned NFS4_OK.
 	     */
 	    if (!nd->nd_repstat && aclp->acl_cnt == 0 &&
 		(NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_ACL) ||
-		 NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_DACL) ||
-		 NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_XDACL)))
+		 NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_DACL)))
 		nd->nd_repstat = nfsrv_aclfrommode(vp, aclp, nd->nd_cred, p);
 	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
 		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_ACL)) {
@@ -694,8 +693,8 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 		    newnfs_getcred() : nd->nd_cred;
 		/* ACL4_PROTECTED, RFC 8881 6.4.3.2 (draft 8.2.3, L4621). */
 		ACL_NFS4_FLAGS(aclp) = ACL_NFS4F_ACLATTR;
-		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4,
-		    tcred, p);
+		nd->nd_repstat = nfsrv_setacl(vp, aclp, tcred != nd->nd_cred ?
+		    ACL_TYPE_NFS4 : nfsrv_v4acltype(nd, vp), tcred, p);
 		if (tcred != nd->nd_cred)
 		    NFSFREECRED(tcred);
 		if (!nd->nd_repstat)
@@ -704,8 +703,8 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 	    /* The acl with its flags (nfsrv_dissectdacl()). */
 	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
 		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_DACL)) {
-		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4,
-		    nd->nd_cred, p);
+		nd->nd_repstat = nfsrv_setacl(vp, aclp,
+		    nfsrv_v4acltype(nd, vp), nd->nd_cred, p);
 		if (!nd->nd_repstat)
 		    NFSSETBIT_ATTRBIT(&retbits, NFSATTRBIT_DACL);
 	    }
@@ -713,13 +712,6 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 	    if (!nd->nd_repstat &&
 		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_SACL))
 		NFSSETBIT_ATTRBIT(&retbits, NFSATTRBIT_SACL);
-	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
-		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_XDACL)) {
-		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_NFS4X,
-		    nd->nd_cred, p);
-		if (!nd->nd_repstat)
-		    NFSSETBIT_ATTRBIT(&retbits, NFSATTRBIT_XDACL);
-	    }
 	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
 		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_POSIXACCESSACL)) {
 		nd->nd_repstat = nfsrv_setacl(vp, aclp, ACL_TYPE_ACCESS,
@@ -4692,7 +4684,7 @@ nfsrvd_exchangeid(struct nfsrv_descript *nd, __unused int isdgram,
 	struct nfsclient *clp = NULL;
 	nfsquad_t clientid, confirm;
 	uint8_t *verf;
-	uint32_t sp4type, v41flags;
+	uint32_t extwho, sp4type, v41flags;
 	struct timespec verstime;
 	nfsopbit_t mustops, allowops;
 #ifdef INET
@@ -4774,12 +4766,25 @@ nfsrvd_exchangeid(struct nfsrv_descript *nd, __unused int isdgram,
 	}
 	NFSM_DISSECT(tl, u_int32_t *, 2 * NFSX_UNSIGNED);
 	v41flags = fxdr_unsigned(uint32_t, *tl++);
+	/*
+	 * RFC 8881 18.35.3: a bit not defined is NFS4ERR_INVAL.  The one
+	 * vfs.nfsd.exchid_extwho sets, when set, says the client handles
+	 * the who values RFC 8881 6.2.1.5 does not list; the clientid keeps
+	 * it (LCL_EXTWHO, nfsrv_extwho()), and the reply says the server
+	 * does too.  It is a property of the client ID as eia_flags are,
+	 * so an update replaces it with what this EXCHANGE_ID says.
+	 */
+	extwho = nfsrv_exchid_extwho;
 	if ((v41flags & ~(NFSV4EXCH_SUPPMOVEDREFER | NFSV4EXCH_SUPPMOVEDMIGR |
 	    NFSV4EXCH_BINDPRINCSTATEID | NFSV4EXCH_MASKPNFS |
-	    NFSV4EXCH_UPDCONFIRMEDRECA)) != 0) {
+	    NFSV4EXCH_UPDCONFIRMEDRECA | extwho)) != 0) {
 		nd->nd_repstat = NFSERR_INVAL;
 		goto nfsmout;
 	}
+	if (extwho != 0 && (v41flags & extwho) != 0)
+		clp->lc_flags |= LCL_EXTWHO;
+	else
+		extwho = 0;
 	if ((v41flags & NFSV4EXCH_UPDCONFIRMEDRECA) != 0)
 		confirm.lval[1] = 1;
 	else
@@ -4826,6 +4831,7 @@ nfsrvd_exchangeid(struct nfsrv_descript *nd, __unused int isdgram,
 	if (nd->nd_repstat == 0) {
 		if (confirm.lval[1] != 0)
 			v41flags |= NFSV4EXCH_CONFIRMEDR;
+		v41flags |= extwho;
 		NFSM_BUILD(tl, uint32_t *, NFSX_HYPER + 3 * NFSX_UNSIGNED);
 		*tl++ = clientid.lval[0];			/* ClientID */
 		*tl++ = clientid.lval[1];
