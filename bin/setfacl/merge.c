@@ -164,6 +164,8 @@ merge_acl(acl_t acl, acl_t *prev_acl, const char *filename)
 			case ACL_MASK:
 			case ACL_EVERYONE:
 			case ACL_OWNER_RIGHTS:
+			case ACL_CREATOR_OWNER:
+			case ACL_CREATOR_GROUP:
 				if (acl_get_permset(entry, &permset) == -1)
 					err(1, "%s: acl_get_permset() failed",
 					    filename);
