@@ -82,6 +82,7 @@ export LDFLAGS="-L$L/lib -Wl,-rpath,$L/lib"
     --without-pam --without-winbind --without-quotas --without-systemd \
     --without-gpgme --disable-cups --disable-iprint --without-regedit \
     --without-lttng --without-libunwind --without-dmapi --without-fam \
+    --without-ldb-lmdb \
     >$O/out/samba-configure.log 2>&1 ||
     { tail -40 $O/out/samba-configure.log; exit 1; }
 grep -n 'sunacl' $O/out/samba-configure.log | head
