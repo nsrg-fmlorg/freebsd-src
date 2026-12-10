@@ -2885,7 +2885,7 @@ zfs_setattr(znode_t *zp, vattr_t *vap, int flags, cred_t *cr, zidmap_t *mnt_ns)
 		    &new_mode, sizeof (new_mode));
 		zp->z_mode = new_mode;
 		ASSERT3P(aclp, !=, NULL);
-		err = zfs_aclset_common(zp, aclp, cr, tx);
+		err = zfs_aclset_chmod(zp, aclp, cr, tx);
 		ASSERT0(err);
 		if (zp->z_acl_cached)
 			zfs_acl_free(zp->z_acl_cached);
@@ -4202,7 +4202,7 @@ zfs_pathconf(vnode_t *vp, int cmd, ulong_t *valp, cred_t *cr,
 			    ACL_NFS4C_SVTXOLD : ACL_NFS4C_SVTX);
 			if (!zfs_acl_trivial_old)
 				*valp |= ACL_NFS4C_DRAFTMASKS;
-			if (!zfs_acl_mode_old)
+			if (zfs_acl_mode_old != 1)
 				*valp |= ACL_NFS4C_DRAFTMODE;
 			if (spa_feature_is_enabled(dmu_objset_spa(zfsvfs->z_os),
 			    SPA_FEATURE_ACL_OWNER_RIGHTS))
