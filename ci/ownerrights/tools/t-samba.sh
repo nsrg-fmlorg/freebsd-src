@@ -79,8 +79,10 @@ S
 }
 start() { # PREFIX
 	conf
-	printf 'pw\npw\n' | $1/smbpasswd -c $SM/smb.conf -s -a root >/dev/null
-	printf 'pw\npw\n' | $1/smbpasswd -c $SM/smb.conf -s -a m1 >/dev/null
+	# The package has smbpasswd in sbin, a build from source in bin.
+	p=$1/smbpasswd; [ -x $p ] || p=${1%/sbin}/bin/smbpasswd
+	printf 'pw\npw\n' | $p -c $SM/smb.conf -s -a root >/dev/null
+	printf 'pw\npw\n' | $p -c $SM/smb.conf -s -a m1 >/dev/null
 	$1/smbd -s $SM/smb.conf -D; sleep 3
 	pgrep -lf smbd | head -2
 }

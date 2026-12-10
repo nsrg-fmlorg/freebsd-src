@@ -120,10 +120,17 @@ echo; echo "### ls -l and find -acl, an ACL with nothing but OWNER_RIGHTS@ beyon
 L=/tank/s/lsf; rm -f $L; echo l > $L; chmod 644 $L
 $B/setfacl -a 0 owner_rights@:c::allow $L; echo "    $(whole $L)"
 echo "  release: $(/bin/ls -l $L | cut -c1-12)   built: $($B/ls -l $L | cut -c1-12)"
-ck "release ls -l shows no +" "$(/bin/ls -l $L | cut -c11)" " "
+# The release's ls and find, against a file with only the mode's ACL: they
+# cannot tell OWNER_RIGHTS@, which ACL_TYPE_NFS4 leaves out, so they show
+# for $L whatever they show for that file.
+T=/tank/s/lst; rm -f $T; echo t > $T; chmod 644 $T
+echo "  release, a file with only the mode's ACL: $(/bin/ls -l $T | cut -c1-12)"
+ck "release ls -l shows as for a trivial ACL" "$(/bin/ls -l $L | cut -c11)" "$(/bin/ls -l $T | cut -c11)"
 ck "built ls -l shows +" "$($B/ls -l $L | cut -c11)" "+"
-ck "release find -acl" "$(/usr/bin/find $L -acl | wc -l | tr -d ' ')" 0
+ck "release find -acl as for a trivial ACL" "$(/usr/bin/find $L -acl | wc -l | tr -d ' ')" "$(/usr/bin/find $T -acl | wc -l | tr -d ' ')"
 ck "built find -acl" "$($B/find $L -acl | wc -l | tr -d ' ')" 1
+ck "built ls -l of the trivial file shows no +" "$($B/ls -l $T | cut -c11)" " "
+ck "built find -acl of the trivial file" "$($B/find $T -acl | wc -l | tr -d ' ')" 0
 
 echo; echo "### bsdtar"
 X=$O/x; rm -rf $X; mkdir -p $X
