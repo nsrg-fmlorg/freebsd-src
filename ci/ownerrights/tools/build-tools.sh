@@ -75,8 +75,8 @@ nm $O/bin/bsdtar | grep -c ' T acl_' || true
 echo "=== Samba"
 date
 cd $E/samba
-export CPPFLAGS="-I$L/include"
-export LDFLAGS="-L$L/lib -Wl,-rpath,$L/lib"
+export CPPFLAGS="-I$L/include -I/usr/local/include"
+export LDFLAGS="-L$L/lib -Wl,-rpath,$L/lib -L/usr/local/lib"
 ./configure --prefix=$O/samba --without-ad-dc --disable-python \
     --without-ldap --without-ads --without-json --without-libarchive \
     --without-pam --without-winbind --without-quotas --without-systemd \
