@@ -732,4 +732,31 @@ st = put(root, fh, FATTR4_ACL, [ace(b'nosuch@d6test', RD, ACE4_IDENTIFIER_GROUP)
 note('a name neither user nor group, with nfsuserd: %s %s' % (name(st),
      show(get(root, fh, FATTR4_ACL))))
 
+################################################################ 10.10
+print('##### 10.10 the SETATTR after EXCLUSIVE4_1, with OWNER_RIGHTS@ inherited')
+# Decided 2026-12-08: that one SETATTR sets the mode alone by default;
+# vfs.nfsd.create_acl_asgiven=1 lets the acl through as well (RFC 8881
+# 6.4.3 item 4 read as draft 10.10 has it).
+X = B + [b'excl']
+xfh = mkdir(X)
+store(xfh, [ace(b'OWNER_RIGHTS@', ACE4_READ_ACL, FD), ace(b'EVERYONE@', ALL, FD)])
+for asg in (0, 1):
+    sysctl('vfs.nfsd.create_acl_asgiven', asg)
+    w = 'create_acl_asgiven=%d' % asg
+    p = X + [b'e%s-%d' % (stamp, asg)]
+    r = create_file(m1, p[-1], path=p, attrs={}, mode=EXCLUSIVE4_1,
+                    verifier=b'12345678')
+    t('%s: OPEN EXCLUSIVE4_1 by m1' % w, r.status, NFS4_OK)
+    if r.status != NFS4_OK:
+        continue
+    fh, sid = r.resarray[-1].object, r.resarray[-2].stateid
+    st = setattrs(m1, fh, {FATTR4_ACL: [OWNALL]} if asg else {FATTR4_MODE: 0o640})
+    t('%s: the SETATTR of the %s' % (w, 'acl' if asg else 'mode'), st, NFS4_OK)
+    if not asg:
+        t('%s: then the acl' % w, setattrs(m1, fh, {FATTR4_ACL: [OWNALL]}),
+          [NFS4ERR_PERM, NFS4ERR_ACCESS])
+    note('%s: the ACL afterwards %s' % (w, show(truth(fh))))
+    close_file(m1, fh, sid)
+sysctl('vfs.nfsd.create_acl_asgiven', 0)
+
 ################################################################ end
