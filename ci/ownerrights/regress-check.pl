@@ -11,7 +11,13 @@ use strict;
 my ($mode, $dir, $tag) = @ARGV;
 my ($cmd, $seen, $bad) = ('', 0, 0);
 my (%ref, $t);
-sub strip { my $s = shift; $s =~ s/(:[-rwxpDdaARWcCos]{14})[eE]{1,2}(?=:)/$1/g; $s =~ s/\s+//g; $s }
+sub strip {
+	my $s = shift;
+	$s =~ s/(:[-rwxpDdaARWcCos]{14})[eE]{1,2}(?=:)/$1/g;	# short form
+	$s =~ s,/(read|write)_ext_attrs(?=[/:]),,g;		# verbose
+	$s =~ s/\s+//g;
+	$s
+}
 sub done { if ($cmd ne '' && !$seen) { print "unexplained: $cmd\n"; $bad++ } $cmd = '' }
 for $t (qw(00 01 02 03 04)) {
 	open(my $r, "<", "$dir/regress-$t.err") or die "$dir/regress-$t.err";

@@ -60,7 +60,7 @@ done
 n=$(getfacl -q $D/t1 | grep -c -E ':[-rwxpDdaARWcCos]{14}[eE]+:')
 [ "$n" = 0 ] && echo "ok     trivial_old=1: no e or E, the text as before" || echo "FAILED trivial_old=1: $n entries with e or E"
 n=$(getfacl -q $D/t0 | grep -c -E ':[-rwxpDdaARWcCos]{14}e:')
-[ "$n" = 2 ] && echo "ok     trivial_old=0: e on owner@ and everyone@" || echo "FAILED trivial_old=0: e on $n entries"
+[ "$n" = 3 ] && echo "ok     trivial_old=0: e on owner@, group@ and everyone@ (644)" || echo "FAILED trivial_old=0: e on $n entries"
 # Round trip: an ACL with both bits, written as getfacl shows it (short and
 # verbose) into a fresh file with setfacl -M, read back the same.
 setfacl -m u:m2:rwE::allow,u:out:e::deny $D/t0
