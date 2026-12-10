@@ -796,6 +796,10 @@ zfs_mknode(znode_t *dzp, vattr_t *vap, dmu_tx_t *tx, cred_t *cr,
 		    acl_ids->z_aclp->z_acl_bytes);
 		mode = zfs_mode_compute(mode, acl_ids->z_aclp, &pflags,
 		    acl_ids->z_fuid, acl_ids->z_fgid);
+		/* zfs_acl_ids_create() has settled the rwx bits. */
+		if (zfs_acl_mode_old == 0)
+			mode = (mode & ~(uint64_t)0777) |
+			    (acl_ids->z_mode & 0777);
 	}
 
 	VERIFY0(sa_replace_all_by_template(sa_hdl, sa_attrs, cnt, tx));
@@ -827,7 +831,7 @@ zfs_mknode(znode_t *dzp, vattr_t *vap, dmu_tx_t *tx, cred_t *cr,
 
 	if (obj_type == DMU_OT_ZNODE ||
 	    acl_ids->z_aclp->z_version < ZFS_ACL_VERSION_FUID) {
-		VERIFY0(zfs_aclset_common(*zpp, acl_ids->z_aclp, cr, tx));
+		VERIFY0(zfs_aclset_chmod(*zpp, acl_ids->z_aclp, cr, tx));
 	}
 	if (!(flag & IS_ROOT_NODE)) {
 		vn_seqc_write_end(vp);

@@ -56,6 +56,8 @@ Valid values are:
 .It ACL_OTHER_OBJ Ta "Same as ACL_OTHER"
 .It ACL_EVERYONE Ta Permissions apply to "everyone@"
 .It ACL_OWNER_RIGHTS Ta Permissions apply to "owner_rights@"
+.It ACL_CREATOR_OWNER Ta Inherit-only entry for the creator of a new file, "creator_owner@"
+.It ACL_CREATOR_GROUP Ta Inherit-only entry for the group of a new file, "creator_group@"
 .El
 .Pp
 Calling
@@ -63,7 +65,8 @@ Calling
 with
 .Fa tag_type
 equal to ACL_MASK, ACL_OTHER or ACL_OTHER_OBJ brands the ACL as POSIX.1e.
-Calling it with ACL_EVERYONE or ACL_OWNER_RIGHTS brands the ACL as NFSv4.
+Calling it with ACL_EVERYONE, ACL_OWNER_RIGHTS, ACL_CREATOR_OWNER or
+ACL_CREATOR_GROUP brands the ACL as NFSv4.
 .Sh RETURN VALUES
 .Rv -std acl_set_tag_type
 .Sh ERRORS
