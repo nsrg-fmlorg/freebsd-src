@@ -24,9 +24,9 @@ from server41tests.environment import create_file, close_file, use_obj
 op = nfs_ops.NFS4ops()
 
 base = sys.argv[1].strip('/').encode().split(b'/')
-XDACL = 95
-nfs4lib.bitnum2packer[XDACL] = 'pack_fattr4_dacl'
-nfs4lib.bitnum2unpacker[XDACL] = 'unpack_fattr4_dacl'
+# A client that sets EXCHGID4_FLAG_SUPP_EXT_WHO (vfs.nfsd.exchid_extwho)
+# sees all of the ACL; the one below reads and stores what the object has.
+EXTWHO = 0x800
 stamp = b'%d' % os.getpid()
 ZFS = 'env LD_LIBRARY_PATH=/var/tmp/or/lib /var/tmp/or/bin/zfs'
 GETFACL = '/var/tmp/or/bin/getfacl'
@@ -90,6 +90,11 @@ root = session(b'root', 0, 0, [])
 m1 = session(b'm1', 2001, 2000, [3000, 3001])
 m2 = session(b'm2', 2002, 2000, [3000])
 out = session(b'out', 2003, 2000, [])
+srv('sysctl vfs.nfsd.exchid_extwho=%d' % EXTWHO)
+c = nfs4client.NFS4Client(b'127.0.0.1', 2049, 1)
+c.set_cred(AuthSys().init_cred(uid=0, gid=0, name=b'x', gids=[]))
+xroot = c.new_client_session(b'd6-xroot' + stamp, flags=EXTWHO)
+srv('sysctl vfs.nfsd.exchid_extwho=0')
 ZERO = stateid4(0, b'\0' * 12)
 
 ALLOW, DENY = ACE4_ACCESS_ALLOWED_ACE_TYPE, ACE4_ACCESS_DENIED_ACE_TYPE
@@ -129,7 +134,7 @@ def get(s, fh, attr):
     v = a.get(attr)
     if v is None or attr == FATTR4_ACL:
         return v
-    return v.na41_aces if attr in (FATTR4_DACL, FATTR4_SACL, XDACL) else v
+    return v.na41_aces if attr in (FATTR4_DACL, FATTR4_SACL) else v
 def getflag(fh, attr=FATTR4_DACL):
     a = attrs(root, fh, [attr])
     return a[attr].na41_flag if isinstance(a, dict) and attr in a else a
@@ -139,16 +144,12 @@ def put(s, fh, attr, aces, flag=0):
     v = aces if attr == FATTR4_ACL else nfsacl41(flag, aces)
     return setattrs(s, fh, {attr: v})
 def truth(fh):
-    sysctl('vfs.nfsd.xdacl', 1)
-    v = get(root, fh, XDACL)
-    sysctl('vfs.nfsd.xdacl', 0)
-    return v
+    return get(xroot, fh, FATTR4_ACL)
 def store(fh, aces):
-    sysctl('vfs.nfsd.xdacl', 1)
-    st = put(root, fh, XDACL, aces)
-    sysctl('vfs.nfsd.xdacl', 0)
+    st = put(xroot, fh, FATTR4_DACL, aces)
     if st != NFS4_OK:
-        t('store an ACL through the xdacl %s' % show(aces), st, NFS4_OK)
+        t('store an ACL through the dacl of a new client %s' % show(aces), st,
+          NFS4_OK)
 def getfacl(path):
     rc, o = srv('%s -q /%s' % (GETFACL, b'/'.join(path).decode()))
     for l in o.splitlines():
@@ -358,11 +359,10 @@ for attr, an in ((FATTR4_ACL, 'acl'), (FATTR4_DACL, 'dacl')):
         t('dacl of no ACEs: its flag kept', getflag(fh), ACL4_AUTO_INHERIT)
 fh = newfile(D, mode=0o600)[1]
 store(fh, [U, E, OWNALL])
-sysctl('vfs.nfsd.xdacl', 1)
-t('xdacl of no ACEs: SETATTR', put(root, fh, XDACL, []), NFS4_OK)
-sysctl('vfs.nfsd.xdacl', 0)
+t('a new client\'s dacl of no ACEs: SETATTR', put(xroot, fh, FATTR4_DACL, []),
+  NFS4_OK)
 v = truth(fh)
-t('xdacl of no ACEs: only OWNER@ GROUP@ EVERYONE@ %s' % show(v),
+t('a new client\'s dacl of no ACEs: only OWNER@ GROUP@ EVERYONE@ %s' % show(v),
   sorted(set(e.who for e in v)), [[b'EVERYONE@', b'GROUP@', b'OWNER@']])
 
 ################################################################ dacl, sacl
@@ -573,24 +573,22 @@ C = B + [b'creator']
 cfh = mkdir(C, 0o777)
 CO = ace(b'CREATOR_OWNER@', RW, FD | IO)
 CG = ace(b'CREATOR_GROUP@', RD, FD | IO)
-sysctl('vfs.nfsd.xdacl', 1)
-t('CREATOR_OWNER@ not inherit-only', put(root, cfh, XDACL,
+t('CREATOR_OWNER@ not inherit-only', put(xroot, cfh, FATTR4_ACL,
   [ace(b'CREATOR_OWNER@', RD, FD), OWNALL]), NFS4ERR_INVAL)
-t('CREATOR_GROUP@ on a file', put(root, newfile(P)[1], XDACL,
+t('CREATOR_GROUP@ on a file', put(xroot, newfile(P)[1], FATTR4_ACL,
   [ace(b'CREATOR_GROUP@', RD, 0), OWNALL]), NFS4ERR_INVAL)
-t('CREATOR_OWNER@ and CREATOR_GROUP@ inherit-only, through the xdacl',
-  put(root, cfh, XDACL, [CO, CG, OWNALL,
+t('CREATOR_OWNER@ and CREATOR_GROUP@ inherit-only, through a new client',
+  put(xroot, cfh, FATTR4_ACL, [CO, CG, OWNALL,
   ace(b'EVERYONE@', ACE4_ADD_FILE | ACE4_ADD_SUBDIRECTORY | ACE4_EXECUTE | RD, FD)]),
   NFS4_OK)
-sysctl('vfs.nfsd.xdacl', 0)
 t('the acl leaves them out (acl_nfs4_extwho)',
   [e.who for e in get(root, cfh, FATTR4_ACL) if e.who.startswith(b'CREATOR')], [[]])
 t('CREATOR_OWNER@ through the acl', put(root, newfile(P)[1], FATTR4_ACL,
   [CO, OWNALL]), [NFS4ERR_BADOWNER, NFS4ERR_INVAL])
 p, fh = newfile(C, m1)
 v = truth(fh)
-# The directory is root's, group 0, which the file takes.  The xdacl
-# shows no ACE4_INHERITED_ACE, as the acl.
+# The directory is root's, group 0, which the file takes.  The acl
+# shows no ACE4_INHERITED_ACE.
 t('a file made by m1: CREATOR_OWNER@ is 2001, CREATOR_GROUP@ the group 0 %s' % show(v),
   sorted((e.who, e.flag & ~ACE4_INHERITED_ACE, e.access_mask) for e in v
          if e.who in (b'2001', b'0')),

@@ -4,18 +4,22 @@ name: ownerrights
 # them, and measure a group area on ZFS locally, through the FreeBSD NFSv4
 # client and through the Linux one.  Started by hand only.
 #
-# The tree has the switches of ACL_TYPE_NFS4X and the xdacl; set as
-# below, the server is as the one before them, and those steps are the
-# measurements of that version done again (the control):
-#	vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1
-# The steps named "xdacl" measure the switches as they come and the rest.
+# The tree has the switches of ACL_TYPE_NFS4X and of the EXCHANGE_ID flag
+# that tells a client which knows all of an ACL apart; set as below, the
+# server is as the one before them, and those steps are the measurements
+# of that version done again (the control):
+#	vfs.acl_nfs4_extwho=1 vfs.nfsd.exchid_extwho=0 vfs.nfsd.create_acl_asgiven=1
+# The steps named "xdacl" measure ACL_TYPE_NFS4X on the machine itself,
+# those named "EXCHANGE_ID" the flag, with clients that set it, clients
+# that do not, the releases 15.0 and 15.1 in a second VM as client and as
+# server, and the runner's Linux as client and as server.
 #
 # Of draft-ietf-nfsv4-acls-update-06's rest, the switches that change what
 # was there are set back for all of the above as well:
 #	vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1
 # and the steps named "draft-06" measure them as they come.
-# The time limits are twice what the runs of 2026-12-09 took (the job 31
-# minutes at most, the build 4).  The last step
+# The time limits are about twice what the runs took (the job of
+# 2026-12-11, the build of 2026-12-09, 4 minutes).  The last step
 # fails the job on any measurement not as expected or not finished.
 on:
   workflow_dispatch:
@@ -30,7 +34,7 @@ defaults:
 jobs:
   measure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,7 +85,7 @@ jobs:
       - uses: vmactions/freebsd-vm@v1
         with:
           release: '15.1'
-          mem: 12288
+          mem: 10240
           cpu: 4
           sync: 'no'
           copyback: false
@@ -129,7 +133,7 @@ jobs:
         run: sh ci/ownerrights/boot.sh kernel.or 2>&1 | tee out/boot-or.txt
       - name: The switches as the version before
         run: |
-          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1'
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.exchid_extwho=0 vfs.nfsd.create_acl_asgiven=1'
           ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
       - name: On the machine itself
         continue-on-error: true
@@ -181,44 +185,67 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         run: |
-          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=0'
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.create_acl_asgiven=0'
           ssh freebsd 'sh /var/tmp/or/ci/t-xdacl-local.sh' 2>&1 | tee out/xdacl-local.txt || true
           ssh freebsd 'sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-xdacl.txt 2> out/regress-xdacl.err || true
           echo "--- tests/sys/acl, release against built with the switches as they come"
           diff -u out/regress-stock.txt out/regress-xdacl.txt && echo "regress: the same" || true
-      - name: xdacl, by pynfs and the Linux client
+      - name: EXCHANGE_ID, by pynfs and the Linux client
+        id: exidpynfs
         continue-on-error: true
         timeout-minutes: 40
         run: |
           ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
           sleep 2
           sh ci/ownerrights/pynfs.sh "$PWD/out" || true
-          cp ci/ownerrights/xdacl.py "$HOME/pynfs/nfs4.1/"
-          cp ci/ownerrights/xdacl40.py "$HOME/pynfs/nfs4.0/"
-          (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./xdacl.py /tank/s) 2>&1 | tee out/xdacl.txt || true
-          (cd "$HOME/pynfs/nfs4.0" && timeout 120 python3 ./xdacl40.py /tank/s) 2>&1 | tee out/xdacl40.txt || true
-          for a in 0 1; do
-            ssh freebsd "sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.xdacl=$a"
-            TAG=-a$a sh ci/ownerrights/t-xdacl-linux.sh "$PWD/out" 4.1 || true
+          cp ci/ownerrights/exid.py "$HOME/pynfs/nfs4.1/"
+          cp ci/ownerrights/exid40.py "$HOME/pynfs/nfs4.0/"
+          (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./exid.py /tank/s) 2>&1 | tee out/exid.txt || true
+          (cd "$HOME/pynfs/nfs4.0" && timeout 120 python3 ./exid40.py /tank/s) 2>&1 | tee out/exid40.txt || true
+          for v in 4.1 4.2 4.0; do
+            sh ci/ownerrights/t-exid-linux.sh "$PWD/out" $v || true
           done
-          TAG=-a1 sh ci/ownerrights/t-xdacl-linux.sh "$PWD/out" 4.0 || true
-          ssh freebsd 'sysctl vfs.nfsd.xdacl=0'
+          ssh freebsd 'sysctl vfs.nfsd.exchid_extwho=0'
           pkill -f -- '-L 2049:127.0.0.1:2049' || true
-      - name: xdacl, the FreeBSD client of the tree
+      - name: EXCHANGE_ID, the FreeBSD client of the tree
         continue-on-error: true
         timeout-minutes: 20
         run: |
-          for a in 0 1; do
-            for v in 1 2; do
-              ssh freebsd "sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.xdacl=$a; TMO=30 sh /var/tmp/or/ci/t-xdacl-fbsd.sh $v" 2>&1 |
-                  tee out/xdacl-fbsd-a$a-4.$v.txt || true
+          # server and client bit: both set (a new client), the server's
+          # alone, the client's alone and a bit the server does not take
+          # (the client sends its EXCHANGE_ID again without it); NFSv4.0
+          # has no EXCHANGE_ID.
+          for v in 1 2; do
+            for sc in 2048:2048 2048:0 0:2048 4096:2048; do
+              ssh freebsd "TMO=30 sh /var/tmp/or/ci/t-exid-fbsd.sh $v ${sc%:*} ${sc#*:}" 2>&1 |
+                  tee out/exid-fbsd-4.$v-${sc%:*}-${sc#*:}.txt || true
             done
           done
-          ssh freebsd 'sysctl vfs.nfsd.xdacl=0'
+          ssh freebsd "TMO=30 sh /var/tmp/or/ci/t-exid-fbsd.sh 0 2048 2048" 2>&1 |
+              tee out/exid-fbsd-4.0-2048-2048.txt || true
+      - name: EXCHANGE_ID, the runner's Linux nfsd as a server that does not know the flag
+        continue-on-error: true
+        timeout-minutes: 10
+        run: sh ci/ownerrights/t-exid-linuxsrv.sh "$PWD/out" || true
+      - name: EXCHANGE_ID, FreeBSD 15.0 and 15.1 in a second VM
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          curl -fsSL -o anyvm.py https://raw.githubusercontent.com/anyvm-org/anyvm/v0.7.9/anyvm.py
+          for r in 15.0 15.1; do
+            n=rel${r%.*}${r#*.}
+            python3 anyvm.py --os freebsd --release $r --ssh-name $n --ssh-port 10$(echo $r | tr -d .) \
+                --mem 2048 --cpu 2 --data-dir "$HOME/anyvm-$n" -d > out/anyvm-$n.log 2>&1 || { tail -20 out/anyvm-$n.log; continue; }
+            ssh -o ConnectTimeout=30 $n 'uname -a' || { tail -20 out/anyvm-$n.log; continue; }
+            sh ci/ownerrights/t-exid-rel.sh client $n "$PWD/out" || true
+            sh ci/ownerrights/t-exid-rel.sh server $n "$PWD/out" || true
+            ssh $n 'shutdown -p now' || true
+            sleep 20
+          done
       - name: draft-06, the switches as they come
         run: |
           ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=0 vfs.zfs.acl_delete_old=0 vfs.zfs.acl_mode_old=0'
-          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=0 vfs.nfsd.acl_choice=0'
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.exchid_extwho=0 vfs.nfsd.create_acl_asgiven=0 vfs.nfsd.acl_choice=0'
       - name: draft-06, on the machine itself
         id: d6local
         continue-on-error: true
@@ -243,12 +270,12 @@ jobs:
           ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
           sleep 2
           sh ci/ownerrights/pynfs.sh "$PWD/out"
-          cp ci/ownerrights/d6.py ci/ownerrights/xdacl.py "$HOME/pynfs/nfs4.1/"
+          cp ci/ownerrights/d6.py ci/ownerrights/exid.py "$HOME/pynfs/nfs4.1/"
           cp ci/ownerrights/d6_40.py "$HOME/pynfs/nfs4.0/"
           rc=0
           (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./d6.py /tank/s) 2>&1 | tee out/d6.txt || rc=1
           (cd "$HOME/pynfs/nfs4.0" && timeout 120 python3 ./d6_40.py /tank/s) 2>&1 | tee out/d6-40.txt || rc=1
-          (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./xdacl.py /tank/s) 2>&1 | tee out/xdacl-d6.txt || rc=1
+          (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./exid.py /tank/s) 2>&1 | tee out/exid-d6.txt || rc=1
           pkill -f -- '-L 2049:127.0.0.1:2049' || true
           exit $rc
       - name: Boot the kernel whose NFS code has no who for the tag
@@ -260,7 +287,7 @@ jobs:
         timeout-minutes: 10
         run: |
           ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
-          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1'
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.exchid_extwho=0 vfs.nfsd.create_acl_asgiven=1'
           ssh freebsd 'sh /var/tmp/or/ci/t-notag.sh' 2>&1 | tee out/notag.txt || true
           ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
           sleep 2
@@ -282,19 +309,9 @@ jobs:
         timeout-minutes: 30
         run: |
           ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
-          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.xdacl=0 vfs.nfsd.create_acl_asgiven=1'
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.exchid_extwho=0 vfs.nfsd.create_acl_asgiven=1'
           ssh freebsd 'TMO=30 sh /var/tmp/or/ci/t-nfs-fbsd.sh 1' 2>&1 | tee out/nfs-fbsd-before-4.1.txt || true
           ssh freebsd 'sh /var/tmp/or/ci/t-excl.sh built' 2>&1 | tee out/excl-so.txt || true
-      - name: xdacl, the FreeBSD client that does not know the who
-        continue-on-error: true
-        timeout-minutes: 15
-        run: |
-          # t-excl.sh stops the server at its end.
-          ssh freebsd 'sh /var/tmp/or/ci/nfs-server.sh /tank/s' >/dev/null 2>&1 || true
-          for a in 0 1; do
-            ssh freebsd "sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.create_acl_asgiven=0 vfs.nfsd.xdacl=$a; TMO=30 sh /var/tmp/or/ci/t-xdacl-fbsd.sh 1" 2>&1 |
-                tee out/xdacl-fbsd-so-a$a-4.1.txt || true
-          done
       - name: Boot the release's kernel
         run: sh ci/ownerrights/boot.sh kernel 2>&1 | tee out/boot-stock.txt
       - name: The release against the pools and the who
@@ -318,10 +335,22 @@ jobs:
           for o in $OUTCOMES; do
             case $o in *=success) ;; *) echo "step not finished well: $o"; bad=1;; esac
           done
-          for f in xdacl xdacl40 d6 d6-40 xdacl-d6; do
+          for f in exid exid40 d6 d6-40 exid-d6 exid-linux-4.1 exid-linux-4.2 exid-linux-4.0 \
+              exid-linuxsrv exid-fbsd-4.0-2048-2048 \
+              exid-rel-client-rel150 exid-rel-server-rel150 exid-rel-client-rel151 exid-rel-server-rel151; do
             l=$(grep '^unexpected: ' out/$f.txt 2>/dev/null | tail -1)
-            echo "$f: ${l:-no result}"
+            c=$(grep '^checks: ' out/$f.txt 2>/dev/null | tail -1)
+            echo "$f: ${l:-no result} ${c}"
             [ "$l" = "unexpected: 0" ] || bad=1
+          done
+          for v in 1 2; do
+            for sc in 2048-2048 2048-0 0-2048 4096-2048; do
+              f=exid-fbsd-4.$v-$sc
+              l=$(grep '^unexpected: ' out/$f.txt 2>/dev/null | tail -1)
+              c=$(grep '^checks: ' out/$f.txt 2>/dev/null | tail -1)
+              echo "$f: ${l:-no result} ${c}"
+              [ "$l" = "unexpected: 0" ] || bad=1
+            done
           done
           # Apart from the name rsync makes up, and 05.sh that only the
           # built setfacl can run.
@@ -356,4 +385,11 @@ jobs:
         with:
           name: ownerrights
           path: out/
+          retention-days: 30
+      # The built kernel, for the release of it (release-kernel.yml).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: built
+          path: built.tar.zst
           retention-days: 30
