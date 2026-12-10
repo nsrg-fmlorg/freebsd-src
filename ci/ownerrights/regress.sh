@@ -14,4 +14,5 @@ for t in $T; do
 	echo "rc=$?"
 	grep -c . $O/out/regress-$t.err | sed 's/^/stderr lines: /'
 	grep -E -- '-- failed|commands \(' $O/out/regress-$t.err | cut -c1-120
+	[ -z "${REGTAG:-}" ] || cp $O/out/regress-$t.err $O/out/regress-$REGTAG-$t.err
 done
