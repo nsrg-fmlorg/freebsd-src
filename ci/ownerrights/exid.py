@@ -200,7 +200,8 @@ def exchange():
         t('sysctl vfs.nfsd.exchid_extwho=0x%x, %s, refused' % (v, why),
           sysctl('vfs.nfsd.exchid_extwho', v) != 0, True)
     rc, out = srv('sysctl -n vfs.nfsd.exchid_extwho')
-    t('vfs.nfsd.exchid_extwho stays', out.splitlines()[-1], str(F))
+    t('vfs.nfsd.exchid_extwho stays',
+      [l for l in out.splitlines() if l.isdigit()], [[str(F)]])
     c, rec = client(b'e1', 0, 0, [], F)
     t('server takes the flag: the client with it, eir_flags has it',
       bool(rec.flags & F), True)

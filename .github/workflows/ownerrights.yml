@@ -369,16 +369,16 @@ jobs:
           for f in exid exid40 d6 d6-40 exid-d6 exid-linux-4.1 exid-linux-4.2 exid-linux-4.0 \
               exid-linuxsrv exid-fbsd-4.0-2048-2048 exid-lnxnew-0x800 exid-lnxnew-0 \
               exid-rel-client-rel150 exid-rel-server-rel150 exid-rel-client-rel151 exid-rel-server-rel151; do
-            l=$(grep '^unexpected: ' out/$f.txt 2>/dev/null | tail -1)
-            c=$(grep '^checks: ' out/$f.txt 2>/dev/null | tail -1)
+            l=$(grep '^unexpected: ' out/$f.txt 2>/dev/null | tail -1 || true)
+            c=$(grep '^checks: ' out/$f.txt 2>/dev/null | tail -1 || true)
             echo "$f: ${l:-no result} ${c}"
             [ "$l" = "unexpected: 0" ] || bad=1
           done
           for v in 1 2; do
             for sc in 2048-2048 2048-0 0-2048 4096-2048; do
               f=exid-fbsd-4.$v-$sc
-              l=$(grep '^unexpected: ' out/$f.txt 2>/dev/null | tail -1)
-              c=$(grep '^checks: ' out/$f.txt 2>/dev/null | tail -1)
+              l=$(grep '^unexpected: ' out/$f.txt 2>/dev/null | tail -1 || true)
+              c=$(grep '^checks: ' out/$f.txt 2>/dev/null | tail -1 || true)
               echo "$f: ${l:-no result} ${c}"
               [ "$l" = "unexpected: 0" ] || bad=1
             done
