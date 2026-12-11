@@ -200,7 +200,7 @@ def exchange():
         t('sysctl vfs.nfsd.exchid_extwho=0x%x, %s, refused' % (v, why),
           sysctl('vfs.nfsd.exchid_extwho', v) != 0, True)
     rc, out = srv('sysctl -n vfs.nfsd.exchid_extwho')
-    t('vfs.nfsd.exchid_extwho stays', out, str(F))
+    t('vfs.nfsd.exchid_extwho stays', out.splitlines()[-1], str(F))
     c, rec = client(b'e1', 0, 0, [], F)
     t('server takes the flag: the client with it, eir_flags has it',
       bool(rec.flags & F), True)
@@ -293,8 +293,11 @@ def views(d, new, old, where):
                 Q = ace(who, ACE4_READ_ACL)
                 st = put(old, fh, attr, [Q, A, B, C])
                 v = truth(fh)
+                # A CREATOR_*@ that is not inherit-only on a file is
+                # NFS4ERR_INVAL whoever writes it (d6.py).
                 t('%s, old client: %s written through it' % (w, who.decode()), st,
-                  NFS4ERR_BADOWNER)
+                  NFS4ERR_BADOWNER if who == b'OWNER_RIGHTS@' else
+                  [NFS4ERR_BADOWNER, NFS4ERR_INVAL])
                 t('%s, old client: %s written, the ACL afterwards %s' %
                   (w, who.decode(), show(v)), keys(v), keys([A, B, C]))
             if sn == 'first':
@@ -316,7 +319,8 @@ def creators(d, new, old, where):
         {FATTR4_MODE: 0o777}), op.getfh()])
     fh = r.resarray[-1].object if r.status == NFS4_OK else None
     CO = ace(b'CREATOR_OWNER@', RD, FD | IO)
-    CG = ace(b'CREATOR_GROUP@', RD, FD | IO)
+    # The server gives CREATOR_GROUP@ ACE4_IDENTIFIER_GROUP, as GROUP@.
+    CG = ace(b'CREATOR_GROUP@', RD, FD | IO | ACE4_IDENTIFIER_GROUP)
     full = ace(b'OWNER@', 0x1f01ff)
     S = [CO, CG, full]
     t('%s, new client: CREATOR_OWNER@ and CREATOR_GROUP@ set' % where,
