@@ -223,6 +223,36 @@ jobs:
           done
           ssh freebsd "TMO=30 sh /var/tmp/or/ci/t-exid-fbsd.sh 0 2048 2048" 2>&1 |
               tee out/exid-fbsd-4.0-2048-2048.txt || true
+      - name: EXCHANGE_ID, the Linux client of the same change
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # zakinko/linux's release acl-ownerrights-exid1-kernel, if there
+          # is one; booted by virtme-ng on the runner's own userland.
+          if ! gh release download acl-ownerrights-exid1-kernel -R zakinko/linux -D lk; then
+            echo "no release acl-ownerrights-exid1-kernel in zakinko/linux" | tee out/exid-lnxnew-0x800.txt
+            exit 0
+          fi
+          tar -xzf lk/*.tar.gz -C lk; cat lk/COMMIT || true
+          sudo apt-get install -y -q qemu-system-x86 >/dev/null 2>&1
+          sudo pip3 install -q --break-system-packages virtme-ng
+          ssh freebsd "sysctl vfs.nfsd.exchid_extwho=2048 vfs.acl_nfs4_extwho=0;
+              rm -rf /tank/s/ln; mkdir /tank/s/ln; chmod 777 /tank/s/ln; echo a > /tank/s/ln/f;
+              /var/tmp/or/bin/acltype set 5 /tank/s/ln/f 'user:2003:r::allow,owner_rights@:c::allow,owner@:full_set::allow,everyone@:r::allow'"
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          for fl in 0x800 0; do
+            sudo vng --run lk/bzImage --user root --cpus 2 --memory 2G \
+              --qemu-opts="-netdev user,id=n0 -device virtio-net-pci,netdev=n0" \
+              --exec "sh ci/ownerrights/t-exid-lnxnew.sh $fl" 2>&1 | tee out/exid-lnxnew-$fl.txt || true
+            n=$(ssh freebsd '/var/tmp/or/bin/acltype get 5 /tank/s/ln/f' | grep -c 'owner_rights@:-*c')
+            echo "server after the client with $fl: owner_rights@ read_acl entries $n (want 1)" | tee -a out/exid-lnxnew-$fl.txt
+            [ "$n" = 1 ] || echo "unexpected: server" >> out/exid-lnxnew-$fl.txt
+          done
+          ssh freebsd 'sysctl vfs.nfsd.exchid_extwho=0'
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
       - name: EXCHANGE_ID, the runner's Linux nfsd as a server that does not know the flag
         continue-on-error: true
         timeout-minutes: 10
@@ -336,7 +366,7 @@ jobs:
             case $o in *=success) ;; *) echo "step not finished well: $o"; bad=1;; esac
           done
           for f in exid exid40 d6 d6-40 exid-d6 exid-linux-4.1 exid-linux-4.2 exid-linux-4.0 \
-              exid-linuxsrv exid-fbsd-4.0-2048-2048 \
+              exid-linuxsrv exid-fbsd-4.0-2048-2048 exid-lnxnew-0x800 exid-lnxnew-0 \
               exid-rel-client-rel150 exid-rel-server-rel150 exid-rel-client-rel151 exid-rel-server-rel151; do
             l=$(grep '^unexpected: ' out/$f.txt 2>/dev/null | tail -1)
             c=$(grep '^checks: ' out/$f.txt 2>/dev/null | tail -1)
