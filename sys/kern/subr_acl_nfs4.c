@@ -1437,9 +1437,39 @@ acl_nfs4_keep_extwho(const struct acl *oldaclp, struct acl *aclp)
  * they stand, and an OWNER_RIGHTS@ mask is evaluated where it stands, so
  * counting the entries before it (acl_nfs4_keep_extwho()) changes who may
  * do what when the client adds or takes out one in front.  EACCES then,
- * and the ACL stays as it was; ENOSPC if the result does not fit.  An
+ * and the ACL stays as it was, unless aclp is what the client was shown,
+ * given back unchanged, which leaves the ACL as it is; ENOSPC if the
+ * result does not fit.  An
  * oldaclp without such entries changes nothing.
  */
+/*
+ * Is aclp the entries of oldaclp that ACL_TYPE_NFS4 shows, in their order?
+ * ACL_ENTRY_INHERITED is not compared: the acl attribute cannot carry it
+ * (RFC 8881 6.4.3.2).
+ */
+static bool
+acl_nfs4_shown_same(const struct acl *oldaclp, const struct acl *aclp)
+{
+	const struct acl_entry *a, *b;
+	u_int i, j;
+
+	for (i = j = 0; j < oldaclp->acl_cnt; j++) {
+		b = &oldaclp->acl_entry[j];
+		if (acl_nfs4_is_extwho(b))
+			continue;
+		if (i == aclp->acl_cnt)
+			return (false);
+		a = &aclp->acl_entry[i++];
+		if (a->ae_tag != b->ae_tag || a->ae_id != b->ae_id ||
+		    a->ae_perm != b->ae_perm ||
+		    a->ae_entry_type != b->ae_entry_type ||
+		    (a->ae_flags & ~ACL_ENTRY_INHERITED) !=
+		    (b->ae_flags & ~ACL_ENTRY_INHERITED))
+			return (false);
+	}
+	return (i == aclp->acl_cnt);
+}
+
 int
 acl_nfs4_keep_extwho_ends(const struct acl *oldaclp, struct acl *aclp)
 {
@@ -1462,8 +1492,15 @@ acl_nfs4_keep_extwho_ends(const struct acl *oldaclp, struct acl *aclp)
 		return (0);
 	for (j = 0; j < oldaclp->acl_cnt; j++) {
 		if (acl_nfs4_is_extwho(&oldaclp->acl_entry[j]) &&
-		    first < oldaclp->acl_cnt && j > first && j < last)
+		    first < oldaclp->acl_cnt && j > first && j < last) {
+			/*
+			 * The entries the client was shown, given back as they
+			 * were, change nothing: the ACL stays as it is.
+			 */
+			if (acl_nfs4_shown_same(oldaclp, aclp))
+				return (acl_nfs4_keep_extwho(oldaclp, aclp));
 			return (EACCES);
+		}
 	}
 	res = acl_alloc(M_WAITOK);
 	res->acl_cnt = 0;
