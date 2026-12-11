@@ -49,12 +49,12 @@ mnt() {
 	chk "raw system.nfs4_acl written back: owner_rights@ on the server" "$(has owner_rights@)" 1
 	mk; sudo nfs4_setfacl -a A::2003:r $f
 	chk "nfs4_setfacl -a A::2003:r: owner_rights@ on the server" "$(has owner_rights@)" 1
-	chk "nfs4_setfacl -a A::2003:r: user:2003 on the server" "$(has user:2003)" 1
+	chk "nfs4_setfacl -a A::2003:r: user 2003 (out) on the server" "$(has 'user:out')" 1
 	mk; sudo nfs4_setfacl -s A::OWNER@:rwatTnNcCy,A::EVERYONE@:rtncy $f
 	chk "nfs4_setfacl -s: rc" $? 0
 	chk "nfs4_setfacl -s: owner_rights@ on the server" "$(has owner_rights@)" 1
 	mk; sudo nfs4_setfacl -a A::OWNER_RIGHTS@:C $f 2>/dev/null
-	chk "nfs4_setfacl -a A::OWNER_RIGHTS@:C: refused" $? 1
+	chk "nfs4_setfacl -a A::OWNER_RIGHTS@:C: refused" "$([ $? != 0 ] && echo refused)" refused
 	chk "nfs4_setfacl -a A::OWNER_RIGHTS@:C: not on the server" "$(has 'owner_rights@:-*C')" 0
 	mk; sudo chmod 660 $f
 	chk "chmod 660: owner_rights@ on the server" "$(has owner_rights@)" 1

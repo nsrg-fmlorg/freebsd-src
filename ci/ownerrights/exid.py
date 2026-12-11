@@ -313,7 +313,7 @@ def creators(d, new, old, where):
     """CREATOR_OWNER@ and CREATOR_GROUP@ go to the new client alone."""
     cd = d + [b'cr%s' % stamp]
     r = xroot.compound(use_obj(d) + [op.create(createtype4(NF4DIR), cd[-1],
-        {FATTR4_MODE: 0o777})])
+        {FATTR4_MODE: 0o777}), op.getfh()])
     fh = r.resarray[-1].object if r.status == NFS4_OK else None
     CO = ace(b'CREATOR_OWNER@', RD, FD | IO)
     CG = ace(b'CREATOR_GROUP@', RD, FD | IO)

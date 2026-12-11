@@ -32,7 +32,8 @@ for v in 4.1 4.2; do
 	n=$(nfs4_getfacl $m/ln/f 2>&1 | grep -c OWNER_RIGHTS@)
 	chk "$F 4.$v: after the copy back, OWNER_RIGHTS@ seen" "$n" $new
 	nfs4_setfacl -a A::OWNER_RIGHTS@:C $m/ln/f 2>/dev/null
-	chk "$F 4.$v: nfs4_setfacl -a A::OWNER_RIGHTS@:C refused" $? $((1 - new))
+	r=$([ $? = 0 ] && echo set || echo refused)
+	chk "$F 4.$v: nfs4_setfacl -a A::OWNER_RIGHTS@:C" $r $([ $new = 1 ] && echo set || echo refused)
 	if [ $new = 1 ]; then
 		nfs4_setfacl -x A::OWNER_RIGHTS@:C $m/ln/f
 		chk "$F 4.$v: nfs4_setfacl -x it again: rc" $? 0

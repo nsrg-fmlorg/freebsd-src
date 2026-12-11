@@ -7,6 +7,12 @@
 } >/etc/exports
 cat /etc/exports
 sysrc nfsv4_server_enable=YES nfsv4_server_only=YES >/dev/null
+# The built mountd, which knows -extwho, where there is one.
+if [ -x /var/tmp/or/bin/mountd ] &&
+    [ "$(sysrc -n mountd_program 2>/dev/null)" != /var/tmp/or/bin/mountd ]; then
+	sysrc mountd_program=/var/tmp/or/bin/mountd
+	service mountd onestatus >/dev/null 2>&1 && service mountd onerestart
+fi
 sysctl vfs.nfsd.enable_stringtouid=1 vfs.nfs.enable_uidtostring=1
 if service nfsd onestatus >/dev/null 2>&1; then
 	service mountd onereload

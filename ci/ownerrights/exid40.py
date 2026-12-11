@@ -71,8 +71,9 @@ for opt, sees in (('', False), ('-extwho=old', False), ('-extwho=new', True)):
     exports(opt)
     w = 'NFSv4.0, exports %s' % (opt or 'as they come')
     r = c.compound(c.use_obj(f) + [op.getattr(nfs4lib.list2bitmap([FATTR4_ACL]))])
+    t('%s: GETATTR acl' % w, r.status, NFS4_OK)
     whos = [e.who for e in r.resarray[-1].obj_attributes[FATTR4_ACL]] \
-        if r.status == NFS4_OK else r.status
+        if r.status == NFS4_OK else []
     t('%s: OWNER_RIGHTS@ in the acl' % w, b'OWNER_RIGHTS@' in whos, sees)
     st = c.compound(c.use_obj(f) + [op.setattr(ZERO, {FATTR4_ACL: [U, O]})]).status
     t('%s: an acl without it, SETATTR' % w, st, NFS4_OK)

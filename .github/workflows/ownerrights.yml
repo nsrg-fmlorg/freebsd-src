@@ -45,6 +45,8 @@ jobs:
             bin/getfacl
             bin/ls
             bin/mv
+            usr.sbin/mountd
+            sbin/mount
             lib/libc/posix1e
             lib/libc/include
             cddl
@@ -74,7 +76,7 @@ jobs:
           mkdir -p variants/nt/sys/fs/nfs
           python3 ci/ownerrights/notag.py sys/fs/nfs/nfs_commonacl.c > variants/nt/sys/fs/nfs/nfs_commonacl.c
           (cd variants && find . -type f | sort | xargs sha256sum) | tee out/variants.txt
-          k=$(git rev-parse HEAD:sys HEAD:bin HEAD:lib HEAD:cddl HEAD:share | sha256sum | cut -c1-24)
+          k=$(git rev-parse HEAD:sys HEAD:bin HEAD:lib HEAD:cddl HEAD:share HEAD:usr.sbin/mountd HEAD:sbin/mount | sha256sum | cut -c1-24)
           echo "key=or-built-$k-$(cat ci/ownerrights/build.sh ci/ownerrights/acltype.c out/variants.txt | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
           git log --format='%h %s' -12 | tee out/commits.txt
       - uses: actions/cache/restore@v4

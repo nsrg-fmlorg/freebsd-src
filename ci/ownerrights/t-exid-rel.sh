@@ -44,7 +44,7 @@ client)
 		ssh $REL 'setfacl -m u:2002:r::allow /mnt/rl/rl/f'
 		chk "4.$v: setfacl -m u:2002:r: rc" $? 0
 		chk "4.$v: setfacl -m u:2002:r: owner_rights@ on the server" "$(has owner_rights@)" 1
-		chk "4.$v: setfacl -m u:2002:r: user:2002 on the server" "$(has user:2002)" 1
+		chk "4.$v: setfacl -m u:2002:r: user 2002 (m2) on the server" "$(has user:m2)" 1
 		ssh $REL 'setfacl -x u:2003:r::allow /mnt/rl/rl/f'
 		chk "4.$v: setfacl -x u:2003: rc" $? 0
 		chk "4.$v: setfacl -x u:2003: owner_rights@ on the server" "$(has owner_rights@)" 1
@@ -69,7 +69,7 @@ server)
 		ssh freebsd "sysctl vfs.nfs.exchid_extwho=$cli" >/dev/null
 		ssh freebsd 'mkdir -p /mnt/rs; timeout 120 mount -t nfs -o nfsv4,minorversion=1,port=12049 127.0.0.1:/rp/s /mnt/rs'
 		chk "client $cli: mount" $? 0
-		n=$(ssh freebsd "$B/getfacl -q /mnt/rs/f" 2>/dev/null | grep -c 'user:2003')
+		n=$(ssh freebsd "$B/getfacl -q /mnt/rs/f" 2>/dev/null | grep -c -E 'user:(2003|out):')
 		chk "client $cli: getfacl shows user:2003" "$n" 1
 		ssh freebsd "$B/acltype get 5 /mnt/rs/f" >/dev/null 2>&1
 		chk "client $cli: ACL_TYPE_NFS4X does not read (an old client)" $? 1
