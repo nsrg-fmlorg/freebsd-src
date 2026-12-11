@@ -61,7 +61,7 @@ t('SETATTR of %d' % XDACL, c.compound(c.use_obj(d) + [op.setattr(ZERO, fa)]).sta
 f = d + [b'f40-' + pid]
 path = b'/'.join(f).decode()
 srv('rm -f /%s; echo a > /%s; %s set 5 /%s '
-    '"user:2003:r::allow,owner_rights@:c::allow,everyone@:c::allow"' %
+    '"owner_rights@:c::allow,user:2003:r::allow,everyone@:c::allow"' %
     (path, path, B, path))
 E = nfsace4(ACE4_ACCESS_ALLOWED_ACE_TYPE, 0, ACE4_READ_ACL, b'OWNER_RIGHTS@')
 U = nfsace4(ACE4_ACCESS_ALLOWED_ACE_TYPE, 0, ACE4_READ_DATA | ACE4_READ_ATTRIBUTES |

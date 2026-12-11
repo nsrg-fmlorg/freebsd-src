@@ -143,22 +143,16 @@ def getfacl(path):
         print('         | ' + l.strip())
 
 def keep(old, new):
-    """What setting new through an old client's acl or dacl makes of old:
-    each ACE that was not shown goes after as many of the others as it had
-    before it.  Written apart from the kernel's acl_nfs4_keep_extwho()."""
-    at = {}
-    k = 0
-    for e in old:
-        if ext(e):
-            at.setdefault(min(k, len(new)), []).append(e)
-        else:
-            k += 1
-    out = []
-    for i in range(len(new) + 1):
-        out += at.get(i, [])
-        if i < len(new):
-            out.append(new[i])
-    return out
+    """What setting new through an old client's acl or dacl makes of old
+    (decided 2026-12-11): the ACEs it was not shown stay in front or at the
+    end where they were; None for one between the others, which the server
+    refuses.  Written apart from the kernel's acl_nfs4_keep_extwho_ends()."""
+    nk = [k for k, e in enumerate(old) if not ext(e)]
+    if any(ext(e) and nk and nk[0] < k < nk[-1] for k, e in enumerate(old)):
+        return None
+    if not nk:
+        return list(old) + list(new)
+    return old[:nk[0]] + list(new) + old[nk[-1] + 1:]
 
 n = [0]
 def newfile(d, s=None, attrs=None, how=GUARDED4, tag=b'f'):
@@ -278,13 +272,16 @@ def views(d, new, old, where):
                 store(fh, S)
                 st = put(old, fh, attr, N)
                 v = truth(fh)
-                t('%s, old client: %s, SETATTR' % (w, what), st, NFS4_OK)
+                k = keep(S, N)
+                t('%s, old client: %s, SETATTR' % (w, what), st,
+                  NFS4_OK if k is not None else NFS4ERR_ACCESS)
                 t('%s, old client: %s, the ACL afterwards %s' % (w, what, show(v)),
-                  keys(v), keys(keep(S, N)))
+                  keys(v), keys(k if k is not None else S))
             store(fh, S)
             st = put(old, fh, attr, [])
             v = truth(fh)
-            t('%s, old client: an ACL of no ACEs, SETATTR' % w, st, NFS4_OK)
+            t('%s, old client: an ACL of no ACEs, SETATTR' % w, st,
+              NFS4_OK if keep(S, []) is not None else NFS4ERR_ACCESS)
             t('%s, old client: an ACL of no ACEs, OWNER_RIGHTS@ afterwards' % w,
               [e.who for e in v].count(b'OWNER_RIGHTS@'), 1)
             store(fh, [A, B, C])

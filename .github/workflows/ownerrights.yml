@@ -72,6 +72,11 @@ jobs:
           # so: the client does not know the who.  nt: the NFS code has no
           # who for a tag ZFS stores.
           variant so '^nfscl: Accept OWNER_RIGHTS@' sys/fs/nfs/nfs_commonacl.c
+          # kp: the server before the entries an old client did not see
+          # were kept at the ends (acl_nfs4_keep_extwho_ends()).
+          variant kp '^nfsd: Keep the entries an old client did not see at the ends' \
+              sys/kern/subr_acl_nfs4.c sys/sys/acl.h sys/fs/nfsserver/nfs_nfsdport.c \
+              sys/fs/nfsserver/nfs_nfsdserv.c sys/fs/nfs/nfs_var.h
           mkdir -p variants/nt/sys/fs/nfs
           python3 ci/ownerrights/notag.py sys/fs/nfs/nfs_commonacl.c > variants/nt/sys/fs/nfs/nfs_commonacl.c
           (cd variants && find . -type f | sort | xargs sha256sum) | tee out/variants.txt
@@ -241,7 +246,7 @@ jobs:
           sudo pip3 install -q --break-system-packages virtme-ng
           ssh freebsd "sysctl vfs.nfsd.exchid_extwho=2048 vfs.acl_nfs4_extwho=0;
               rm -rf /tank/s/ln; mkdir /tank/s/ln; chmod 777 /tank/s/ln; echo a > /tank/s/ln/f;
-              /var/tmp/or/bin/acltype set 5 /tank/s/ln/f 'user:2003:r::allow,owner_rights@:c::allow,owner@:full_set::allow,everyone@:r::allow'"
+              /var/tmp/or/bin/acltype set 5 /tank/s/ln/f 'owner_rights@:c::allow,user:2003:r::allow,owner@:full_set::allow,everyone@:r::allow'"
           ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
           sleep 2
           for fl in 0x800 0; do
@@ -273,6 +278,17 @@ jobs:
             ssh $n 'shutdown -p now' || true
             sleep 20
           done
+      - name: An old client writing an ACL back, the hidden entries at the ends
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.create_acl_asgiven=0'
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          sh ci/ownerrights/pynfs.sh "$PWD/out" || true
+          cp ci/ownerrights/exorder.py "$HOME/pynfs/nfs4.1/"
+          (cd "$HOME/pynfs/nfs4.1" && timeout 900 python3 ./exorder.py /tank/s ends) 2>&1 | tee out/exorder-ends.txt || true
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
       - name: draft-06, the switches as they come
         run: |
           ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=0 vfs.zfs.acl_delete_old=0 vfs.zfs.acl_mode_old=0'
@@ -309,6 +325,20 @@ jobs:
           (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./exid.py /tank/s) 2>&1 | tee out/exid-d6.txt || rc=1
           pkill -f -- '-L 2049:127.0.0.1:2049' || true
           exit $rc
+      - name: Boot the kernel of the server before the ends
+        run: |
+          sh ci/ownerrights/boot.sh kernel.kp 2>&1 | tee out/boot-kp.txt
+          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
+      - name: An old client writing an ACL back, the server before the ends
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.create_acl_asgiven=0'
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          (cd "$HOME/pynfs/nfs4.1" && timeout 900 python3 ./exorder.py /tank/s keep) 2>&1 | tee out/exorder-keep.txt || true
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
       - name: Boot the kernel whose NFS code has no who for the tag
         run: |
           sh ci/ownerrights/boot.sh kernel.nt 2>&1 | tee out/boot-nt.txt
@@ -373,6 +403,13 @@ jobs:
             c=$(grep '^checks: ' out/$f.txt 2>/dev/null | tail -1 || true)
             echo "$f: ${l:-no result} ${c}"
             [ "$l" = "unexpected: 0" ] || bad=1
+          done
+          # The old client's writes, the server with the ends and before.
+          for r in ends keep; do
+            l=$(grep '^mismatched: ' out/exorder-$r.txt 2>/dev/null | tail -1 || true)
+            echo "exorder-$r: ${l:-no result}"
+            sed -n '/^what kind cases mismatched/,$p' out/exorder-$r.txt 2>/dev/null || true
+            [ "$l" = "mismatched: 0" ] || bad=1
           done
           for v in 1 2; do
             for sc in 2048-2048 2048-0 0-2048 4096-2048; do

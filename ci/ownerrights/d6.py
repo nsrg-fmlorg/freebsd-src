@@ -342,7 +342,9 @@ U = ace(b'2003', RW)
 TRIV = None
 for attr, an in ((FATTR4_ACL, 'acl'), (FATTR4_DACL, 'dacl')):
     fh = newfile(D, mode=0o640)[1]
-    store(fh, [U, E, OWNALL])
+    # In front: one between the others refuses the old client's ACL
+    # (acl_nfs4_keep_extwho_ends()).
+    store(fh, [E, U, OWNALL])
     m0 = attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE]
     st = put(root, fh, attr, [], ACL4_AUTO_INHERIT)
     t('%s of no ACEs: SETATTR' % an, st, NFS4_OK)

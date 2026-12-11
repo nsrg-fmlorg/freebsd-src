@@ -31,7 +31,7 @@ client)
 	has() { ssh freebsd "$B/acltype get 5 /tank/s/rl/f | grep -c '$1'" | tr -d ' '; }
 	for v in 1 0; do
 		ssh freebsd "rm -rf /tank/s/rl; mkdir /tank/s/rl; chmod 777 /tank/s/rl; echo a > /tank/s/rl/f;
-		    $B/acltype set 5 /tank/s/rl/f 'user:2003:r::allow,owner_rights@:c::allow,owner@:full_set::allow,everyone@:r::allow'" >/dev/null
+		    $B/acltype set 5 /tank/s/rl/f 'owner_rights@:c::allow,user:2003:r::allow,owner@:full_set::allow,everyone@:r::allow'" >/dev/null
 		ssh $REL "mkdir -p /mnt/rl; mount -t nfs -o nfsv4,minorversion=$v 127.0.0.1:/tank/s /mnt/rl"
 		chk "4.$v: mount" $? 0
 		n=$(ssh $REL 'getfacl -q /mnt/rl/rl/f' 2>/dev/null | grep -c owner_rights)
