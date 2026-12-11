@@ -116,7 +116,14 @@ def evaluate(acl, owner, isdir):
     for pr in USERS:
         r = 'U'
         for who, t, m, i in acl:
-            if m not in ('w', 'g') or (isdir and i == 'I'):
+            # A mask the model does not name (the ACL a mode makes, after
+            # an ACL of no ACEs) decides as far as it has WRITE_DATA.
+            if m.startswith('0x'):
+                if not int(m, 16) & ACE4_WRITE_DATA:
+                    continue
+            elif m not in ('w', 'g'):
+                continue
+            if isdir and i == 'I':
                 continue
             if who in ('CREATOR_OWNER@', 'CREATOR_GROUP@'):
                 continue
