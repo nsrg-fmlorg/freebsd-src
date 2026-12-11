@@ -74,9 +74,17 @@ jobs:
           variant so '^nfscl: Accept OWNER_RIGHTS@' sys/fs/nfs/nfs_commonacl.c
           # kp: the server before the entries an old client did not see
           # were kept at the ends (acl_nfs4_keep_extwho_ends()).
-          variant kp '^nfsd: Keep the entries an old client did not see at the ends' \
-              sys/kern/subr_acl_nfs4.c sys/sys/acl.h sys/fs/nfsserver/nfs_nfsdport.c \
-              sys/fs/nfsserver/nfs_nfsdserv.c sys/fs/nfs/nfs_var.h
+          # ks: before an ACL given back as shown was let through.
+          variant ks '^acl: Let an old client give back the ACL it was shown' \
+              sys/kern/subr_acl_nfs4.c
+          # (the files as before that commit, the later one on them too)
+          c=$(git log --format=%H -1 --grep='^nfsd: Keep the entries an old client did not see at the ends')
+          test -n "$c"
+          for i in sys/kern/subr_acl_nfs4.c sys/sys/acl.h sys/fs/nfsserver/nfs_nfsdport.c \
+              sys/fs/nfsserver/nfs_nfsdserv.c sys/fs/nfs/nfs_var.h; do
+            mkdir -p "variants/kp/$(dirname $i)"
+            git show "$c^:$i" > "variants/kp/$i"
+          done
           mkdir -p variants/nt/sys/fs/nfs
           python3 ci/ownerrights/notag.py sys/fs/nfs/nfs_commonacl.c > variants/nt/sys/fs/nfs/nfs_commonacl.c
           (cd variants && find . -type f | sort | xargs sha256sum) | tee out/variants.txt
@@ -325,6 +333,20 @@ jobs:
           (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./exid.py /tank/s) 2>&1 | tee out/exid-d6.txt || rc=1
           pkill -f -- '-L 2049:127.0.0.1:2049' || true
           exit $rc
+      - name: Boot the kernel before an ACL given back as shown was let through
+        run: |
+          sh ci/ownerrights/boot.sh kernel.ks 2>&1 | tee out/boot-ks.txt
+          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
+      - name: An old client writing an ACL back, before an ACL given back as shown was let through
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.create_acl_asgiven=0'
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          (cd "$HOME/pynfs/nfs4.1" && timeout 900 python3 ./exorder.py /tank/s strict) 2>&1 | tee out/exorder-strict.txt || true
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
       - name: Boot the kernel of the server before the ends
         run: |
           sh ci/ownerrights/boot.sh kernel.kp 2>&1 | tee out/boot-kp.txt
@@ -405,7 +427,7 @@ jobs:
             [ "$l" = "unexpected: 0" ] || bad=1
           done
           # The old client's writes, the server with the ends and before.
-          for r in ends keep; do
+          for r in ends strict keep; do
             l=$(grep '^mismatched: ' out/exorder-$r.txt 2>/dev/null | tail -1 || true)
             echo "exorder-$r: ${l:-no result}"
             sed -n '/^what kind cases mismatched/,$p' out/exorder-$r.txt 2>/dev/null || true

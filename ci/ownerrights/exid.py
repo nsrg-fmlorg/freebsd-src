@@ -149,6 +149,9 @@ def keep(old, new):
     refuses.  Written apart from the kernel's acl_nfs4_keep_extwho_ends()."""
     nk = [k for k, e in enumerate(old) if not ext(e)]
     if any(ext(e) and nk and nk[0] < k < nk[-1] for k, e in enumerate(old)):
+        # Given back as shown, it is let through and changes nothing.
+        if keys([e for e in old if not ext(e)]) == keys(new):
+            return list(old)
         return None
     if not nk:
         return list(old) + list(new)

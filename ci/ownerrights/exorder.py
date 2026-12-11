@@ -14,8 +14,10 @@ BASE is a directory on a ZFS dataset with aclinherit=passthrough and
 aclmode=passthrough, as a path from the server's root, that root may write;
 RULE is what the server is to do with the entries the old client was not
 shown: keep (after as many of the others as before them, the version
-before) or ends (decided 2026-12-11: in front or at the end as they were,
-NFS4ERR_ACCESS and nothing changed for one between the others).
+before), strict (decided 2026-12-11: in front or at the end as they were,
+NFS4ERR_ACCESS and nothing changed for one between the others), or ends
+(the same, but an ACL given back as the client was shown it is let through
+and changes nothing).
 
 For each case: root sets S through the xdacl on a directory (or a file),
 a file is made in the directory by the creator and ACCESS asked by each of
@@ -35,7 +37,7 @@ op = nfs_ops.NFS4ops()
 
 base = sys.argv[1].strip('/').encode().split(b'/')
 RULE = sys.argv[2]
-assert RULE in ('keep', 'ends')
+assert RULE in ('keep', 'strict', 'ends')
 XDACL = 'whole'
 EXTWHO = 0x800
 stamp = b'%d' % os.getpid()
@@ -275,7 +277,22 @@ def run_case(top, label, kind, Sx, N, mouth, changed, ideals=None):
         count(('before', kind), False); return
     count(('before', kind), r0[0])
     st = setacl(fh, mouth, N)
-    if RULE == 'ends' and mids(Sx):
+    if RULE == 'ends' and mids(Sx) and list(N) == [a for a in Sx if not is_ext(a)]:
+        # What the client was shown, given back unchanged: let through,
+        # and the ACL is as it was (decided 2026-12-11, with NetBSD's).
+        ok = said('N through the %s %s, an entry between, unchanged: let through' % (
+            {FATTR4_DACL: 'dacl', FATTR4_ACL: 'acl'}[mouth], fmt(N)), st, NFS4_OK)
+        whole = getacl(fh, XDACL)
+        ok &= said('the whole ACL is as it was', fmt(whole) if isinstance(whole, list)
+                   else whole, fmt(Sx))
+        count(('write', kind), ok)
+        r1 = measure(Sx, 'after')
+        if r1 is None:
+            count(('after', kind), False); return
+        count(('after', kind), r1[0])
+        count(('let-through-unchanged', pos_of(Sx)), ok and r0[1] == r1[1])
+        return
+    if RULE in ('ends', 'strict') and mids(Sx):
         # Refused, and nothing changed.
         ok = said('N through the %s %s, an entry between: refused' % (
             {FATTR4_DACL: 'dacl', FATTR4_ACL: 'acl'}[mouth], fmt(N)), st, NFS4ERR_ACCESS)
@@ -303,7 +320,7 @@ def run_case(top, label, kind, Sx, N, mouth, changed, ideals=None):
         count(('write', kind), False); return
     if N:
         ok &= said('the old port shows N', fmt(shown), fmt(N))
-    want_whole = (ends if RULE == 'ends' else keep)(Sx, shown)
+    want_whole = (keep if RULE == 'keep' else ends)(Sx, shown)
     ok &= said('the whole ACL is keep(S, N)', fmt(whole), fmt(want_whole))
     print('  whole %s' % fmt(whole))
     count(('write', kind), ok)
