@@ -1398,7 +1398,7 @@ out:
  */
 int
 nfsvno_mknod(struct nameidata *ndp, struct nfsvattr *nvap, struct ucred *cred,
-    struct thread *p, nfsattrbit_t *attrbitp, NFSACL_T *aclp)
+    struct thread *p, nfsattrbit_t *attrbitp, NFSACL_T *aclp, bool extwho)
 {
 	int error = 0;
 	__enum_uint8(vtype) vtyp;
@@ -1425,7 +1425,7 @@ nfsvno_mknod(struct nameidata *ndp, struct nfsvattr *nvap, struct ucred *cred,
 		    &ndp->ni_cnd, &nvap->na_vattr);
 		if (error == 0) {
 			error = nfsrv_createaclperm(ndp->ni_dvp, ndp->ni_vp,
-			    &ndp->ni_cnd, attrbitp, aclp, cred, p);
+			    &ndp->ni_cnd, attrbitp, aclp, cred, p, extwho);
 			if (error != 0) {
 				vput(ndp->ni_vp);
 				ndp->ni_vp = NULL;
@@ -1445,7 +1445,7 @@ nfsvno_mknod(struct nameidata *ndp, struct nfsvattr *nvap, struct ucred *cred,
 		    &ndp->ni_cnd, &nvap->na_vattr);
 		if (error == 0) {
 			error = nfsrv_createaclperm(ndp->ni_dvp, ndp->ni_vp,
-			    &ndp->ni_cnd, attrbitp, aclp, cred, p);
+			    &ndp->ni_cnd, attrbitp, aclp, cred, p, extwho);
 			if (error != 0) {
 				vput(ndp->ni_vp);
 				ndp->ni_vp = NULL;
@@ -1471,7 +1471,7 @@ out:
 int
 nfsvno_mkdir(struct nameidata *ndp, struct nfsvattr *nvap, uid_t saved_uid,
     struct ucred *cred, struct thread *p, struct nfsexstuff *exp,
-    nfsattrbit_t *attrbitp, NFSACL_T *aclp)
+    nfsattrbit_t *attrbitp, NFSACL_T *aclp, bool extwho)
 {
 	int error = 0;
 
@@ -1489,7 +1489,7 @@ nfsvno_mkdir(struct nameidata *ndp, struct nfsvattr *nvap, uid_t saved_uid,
 	    &nvap->na_vattr);
 	if (error == 0) {
 		error = nfsrv_createaclperm(ndp->ni_dvp, ndp->ni_vp,
-		    &ndp->ni_cnd, attrbitp, aclp, cred, p);
+		    &ndp->ni_cnd, attrbitp, aclp, cred, p, extwho);
 		if (error != 0) {
 			vput(ndp->ni_vp);
 			ndp->ni_vp = NULL;
@@ -1509,7 +1509,8 @@ out:
 int
 nfsvno_symlink(struct nameidata *ndp, struct nfsvattr *nvap, char *pathcp,
     int pathlen, int not_v2, uid_t saved_uid, struct ucred *cred, struct thread *p,
-    struct nfsexstuff *exp, nfsattrbit_t *attrbitp, NFSACL_T *aclp)
+    struct nfsexstuff *exp, nfsattrbit_t *attrbitp, NFSACL_T *aclp,
+    bool extwho)
 {
 	int error = 0;
 
@@ -1528,7 +1529,7 @@ nfsvno_symlink(struct nameidata *ndp, struct nfsvattr *nvap, char *pathcp,
 	    &nvap->na_vattr, pathcp);
 	if (error == 0) {
 		error = nfsrv_createaclperm(ndp->ni_dvp, ndp->ni_vp,
-		    &ndp->ni_cnd, attrbitp, aclp, cred, p);
+		    &ndp->ni_cnd, attrbitp, aclp, cred, p, extwho);
 		if (error != 0) {
 			vput(ndp->ni_vp);
 			ndp->ni_vp = NULL;
@@ -2118,7 +2119,7 @@ nfsvno_open(struct nfsrv_descript *nd, struct nameidata *ndp,
 			if (nd->nd_repstat == 0) {
 				nd->nd_repstat = nfsrv_createaclperm(
 				    ndp->ni_dvp, ndp->ni_vp, &ndp->ni_cnd,
-				    attrbitp, aclp, cred, p);
+				    attrbitp, aclp, cred, p, nfsrv_extwho(nd));
 				if (nd->nd_repstat != 0) {
 					vput(ndp->ni_vp);
 					ndp->ni_vp = NULL;
@@ -7200,7 +7201,7 @@ out:
 int
 nfsrv_createaclperm(struct vnode *dvp, struct vnode *vp,
     struct componentname *cnp, nfsattrbit_t *attrbitp, NFSACL_T *aclp,
-    struct ucred *cred, struct thread *p)
+    struct ucred *cred, struct thread *p, bool extwho)
 {
 	int error;
 
@@ -7209,16 +7210,9 @@ nfsrv_createaclperm(struct vnode *dvp, struct vnode *vp,
 	    (!NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_ACL) &&
 	     !NFSISSET_ATTRBIT(attrbitp, NFSATTRBIT_DACL)))
 		return (0);
-	/*
-	 * nfsv4_sattr() has refused the who values ACL_TYPE_NFS4 does not
-	 * have to a client that may not give them (nfsrv_extwho()), so an
-	 * ACL that has them is set whole; one that has none is a question of
-	 * WRITE_ACL either way, and nfsrv_fixattr() sets it as the client
-	 * sees ACLs.
-	 */
-	error = VOP_SETACL(vp, acl_nfs4_has_extwho(aclp) &&
-	    nfs_supportsxdacl(vp) != 0 ? ACL_TYPE_NFS4X : ACL_TYPE_NFS4,
-	    aclp, cred, p);
+	/* As the client sees ACLs, extwho from nfsrv_extwho(). */
+	error = VOP_SETACL(vp, extwho && nfs_supportsxdacl(vp) != 0 ?
+	    ACL_TYPE_NFS4X : ACL_TYPE_NFS4, aclp, cred, p);
 	if (error != EPERM && error != EACCES)
 		return (0);
 	if (vp->v_type == VDIR)
