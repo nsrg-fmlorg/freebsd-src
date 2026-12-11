@@ -42,8 +42,7 @@ cc -O2 -I$I -o $O/bin/ls $S/bin/ls/*.c $O/obj/libacl.a -lutil
 cc -O2 -I$I -o $O/bin/mv $S/bin/mv/mv.c $O/obj/libacl.a
 # mountd with the tree's sys/mount.h, for -extwho in exports(5).
 cp $S/sys/sys/mount.h $I/sys/
-cc -O2 -I$I -I$S/sbin/mount -o $O/bin/mountd $S/usr.sbin/mountd/mountd.c \
-    $S/sbin/mount/getmntopts.c -lutil
+cc -O2 -I$I -o $O/bin/mountd $S/usr.sbin/mountd/mountd.c -lutil
 ls -l $O/bin
 
 echo "=== libzfs, zpool, zfs"
