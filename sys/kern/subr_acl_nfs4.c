@@ -1427,6 +1427,71 @@ acl_nfs4_keep_extwho(const struct acl *oldaclp, struct acl *aclp)
 	acl_free(res);
 	return (0);
 }
+
+/*
+ * What the NFS server makes of aclp set as ACL_TYPE_NFS4 by a client that
+ * is not shown the entries of oldaclp that type leaves out: those in front
+ * of all the others go in front of aclp, those after all of them at its
+ * end.  An entry between two the client saw has no place in aclp that
+ * keeps what it meant: CREATOR_*@ become their ACE in the child where
+ * they stand, and an OWNER_RIGHTS@ mask is evaluated where it stands, so
+ * counting the entries before it (acl_nfs4_keep_extwho()) changes who may
+ * do what when the client adds or takes out one in front.  EACCES then,
+ * and the ACL stays as it was; ENOSPC if the result does not fit.  An
+ * oldaclp without such entries changes nothing.
+ */
+int
+acl_nfs4_keep_extwho_ends(const struct acl *oldaclp, struct acl *aclp)
+{
+	struct acl *res;
+	u_int first, last, i, j;
+	bool any;
+
+	first = last = oldaclp->acl_cnt;
+	any = false;
+	for (j = 0; j < oldaclp->acl_cnt; j++) {
+		if (acl_nfs4_is_extwho(&oldaclp->acl_entry[j])) {
+			any = true;
+			continue;
+		}
+		if (first == oldaclp->acl_cnt)
+			first = j;
+		last = j;
+	}
+	if (!any)
+		return (0);
+	for (j = 0; j < oldaclp->acl_cnt; j++) {
+		if (acl_nfs4_is_extwho(&oldaclp->acl_entry[j]) &&
+		    first < oldaclp->acl_cnt && j > first && j < last)
+			return (EACCES);
+	}
+	res = acl_alloc(M_WAITOK);
+	res->acl_cnt = 0;
+	/* With none of the others, all are in front. */
+	for (j = 0; j < oldaclp->acl_cnt && (first == oldaclp->acl_cnt ||
+	    j < first); j++)
+		res->acl_entry[res->acl_cnt++] = oldaclp->acl_entry[j];
+	for (i = 0; i < aclp->acl_cnt; i++) {
+		if (res->acl_cnt == ACL_MAX_ENTRIES) {
+			acl_free(res);
+			return (ENOSPC);
+		}
+		res->acl_entry[res->acl_cnt++] = aclp->acl_entry[i];
+	}
+	for (j = last + 1; first < oldaclp->acl_cnt && j < oldaclp->acl_cnt;
+	    j++) {
+		if (res->acl_cnt == ACL_MAX_ENTRIES) {
+			acl_free(res);
+			return (ENOSPC);
+		}
+		res->acl_entry[res->acl_cnt++] = oldaclp->acl_entry[j];
+	}
+	aclp->acl_cnt = res->acl_cnt;
+	memcpy(aclp->acl_entry, res->acl_entry,
+	    res->acl_cnt * sizeof(res->acl_entry[0]));
+	acl_free(res);
+	return (0);
+}
 #endif /* _KERNEL */
 
 int

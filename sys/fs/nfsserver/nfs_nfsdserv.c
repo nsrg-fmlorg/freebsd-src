@@ -693,7 +693,7 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 		    newnfs_getcred() : nd->nd_cred;
 		/* ACL4_PROTECTED, RFC 8881 6.4.3.2 (draft 8.2.3, L4621). */
 		ACL_NFS4_FLAGS(aclp) = ACL_NFS4F_ACLATTR;
-		nd->nd_repstat = nfsrv_setacl(vp, aclp, tcred != nd->nd_cred ?
+		nd->nd_repstat = nfsrv_setaclback(vp, aclp, tcred != nd->nd_cred ?
 		    ACL_TYPE_NFS4 : nfsrv_v4acltype(nd, vp), tcred, p);
 		if (tcred != nd->nd_cred)
 		    NFSFREECRED(tcred);
@@ -703,7 +703,7 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 	    /* The acl with its flags (nfsrv_dissectdacl()). */
 	    if (!nd->nd_repstat && aclp->acl_cnt > 0 &&
 		NFSISSET_ATTRBIT(&attrbits, NFSATTRBIT_DACL)) {
-		nd->nd_repstat = nfsrv_setacl(vp, aclp,
+		nd->nd_repstat = nfsrv_setaclback(vp, aclp,
 		    nfsrv_v4acltype(nd, vp), nd->nd_cred, p);
 		if (!nd->nd_repstat)
 		    NFSSETBIT_ATTRBIT(&retbits, NFSATTRBIT_DACL);

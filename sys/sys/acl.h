@@ -402,6 +402,8 @@ extern int		acl_nfs4_extwho;
 bool			acl_nfs4_is_extwho(const struct acl_entry *entry);
 bool			acl_nfs4_has_extwho(const struct acl *aclp);
 void			acl_nfs4_strip_extwho(struct acl *aclp);
+int			acl_nfs4_keep_extwho_ends(const struct acl *oldaclp,
+			    struct acl *aclp);
 int			acl_nfs4_keep_extwho(const struct acl *oldaclp,
 			    struct acl *aclp);
 
