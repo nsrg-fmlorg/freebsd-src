@@ -448,7 +448,7 @@ int nfs_supportsxdacl(vnode_t);
 bool nfsrv_extwho(struct nfsrv_descript *);
 acl_type_t nfsrv_v4acltype(struct nfsrv_descript *, vnode_t);
 int nfsrv_createaclperm(vnode_t, vnode_t, struct componentname *,
-    nfsattrbit_t *, NFSACL_T *, struct ucred *, NFSPROC_T *);
+    nfsattrbit_t *, NFSACL_T *, struct ucred *, NFSPROC_T *, bool);
 extern int nfsrv_create_acl_asgiven;
 extern int nfsrv_exchid_extwho;
 extern int nfscl_exchid_extwho;
@@ -741,13 +741,13 @@ int nfsvno_createsub(struct nfsrv_descript *, struct nameidata *,
     vnode_t *, struct nfsvattr *, int *, int32_t *, NFSDEV_T,
     struct nfsexstuff *);
 int nfsvno_mknod(struct nameidata *, struct nfsvattr *, struct ucred *,
-    NFSPROC_T *, nfsattrbit_t *, NFSACL_T *);
+    NFSPROC_T *, nfsattrbit_t *, NFSACL_T *, bool);
 int nfsvno_mkdir(struct nameidata *,
     struct nfsvattr *, uid_t, struct ucred *, NFSPROC_T *,
-    struct nfsexstuff *, nfsattrbit_t *, NFSACL_T *);
+    struct nfsexstuff *, nfsattrbit_t *, NFSACL_T *, bool);
 int nfsvno_symlink(struct nameidata *, struct nfsvattr *, char *, int, int,
     uid_t, struct ucred *, NFSPROC_T *, struct nfsexstuff *, nfsattrbit_t *,
-    NFSACL_T *);
+    NFSACL_T *, bool);
 int nfsvno_getsymlink(struct nfsrv_descript *, struct nfsvattr *,
     NFSPROC_T *, char **, int *);
 int nfsvno_removesub(struct nameidata *, bool, struct nfsrv_descript *,
