@@ -802,6 +802,8 @@ int nfsrv_aclfrommode(struct vnode *, NFSACL_T *, struct ucred *,
     NFSPROC_T *);
 int nfsrv_setacl(struct vnode *,
     NFSACL_T *, acl_type_t, struct ucred *, NFSPROC_T *);
+int nfsrv_setaclback(struct vnode *,
+    NFSACL_T *, acl_type_t, struct ucred *, NFSPROC_T *);
 int nfsvno_seek(struct nfsrv_descript *, struct vnode *, u_long, off_t *, int,
     bool *, struct ucred *, NFSPROC_T *);
 int nfsvno_allocate(struct vnode *, off_t, off_t, struct ucred *, NFSPROC_T *);

@@ -7142,6 +7142,45 @@ nfsrv_aclfrommode(struct vnode *vp, NFSACL_T *aclp, struct ucred *cred,
 }
 
 /*
+ * Set the acl or the dacl of a Setattr.  Given as ACL_TYPE_NFS4, by a
+ * client not shown the entries that type leaves out, the ACL keeps those
+ * of the object at its ends, and one between the entries the client saw
+ * is NFS4ERR_ACCESS with the ACL as it was (acl_nfs4_keep_extwho_ends()).
+ * The ACL is read as the server, which needs no READ_ACL of the client;
+ * vp is locked from the read to the set.
+ */
+int
+nfsrv_setaclback(struct vnode *vp, NFSACL_T *aclp, acl_type_t atype,
+    struct ucred *cred, NFSPROC_T *p)
+{
+	struct ucred *tcred;
+	NFSACL_T *oaclp;
+	int error;
+
+	if (atype != ACL_TYPE_NFS4 || acl_nfs4_extwho != 0 ||
+	    nfsrv_useacl == 0 || nfs_supportsxdacl(vp) == 0)
+		return (nfsrv_setacl(vp, aclp, atype, cred, p));
+	oaclp = acl_alloc(M_WAITOK);
+	tcred = newnfs_getcred();
+	error = VOP_GETACL(vp, ACL_TYPE_NFS4X, oaclp, tcred, p);
+	NFSFREECRED(tcred);
+	if (error == 0 && acl_nfs4_has_extwho(oaclp)) {
+		error = acl_nfs4_keep_extwho_ends(oaclp, aclp);
+		if (error == EACCES)
+			error = NFSERR_ACCES;
+		else if (error == ENOSPC)
+			error = NFSERR_ATTRNOTSUPP;
+		else
+			atype = ACL_TYPE_NFS4X;
+	} else
+		error = 0;
+	acl_free(oaclp);
+	if (error != 0)
+		return (error);
+	return (nfsrv_setacl(vp, aclp, atype, cred, p));
+}
+
+/*
  * Set an acl.
  */
 int
