@@ -473,6 +473,16 @@ extern	struct vnode *vp_crossmp;
 
 extern	u_int vn_lock_pair_pause_max;
 
+/*
+ * Set by the NFS server, so that a change made to a vnode other than
+ * through the server can recall the delegations issued for it.
+ */
+struct vn_deleg_ops {
+	void	(*vndeleg_recall)(struct vnode *, struct thread *);
+	void	(*vndeleg_disable)(struct vnode *, struct thread *);
+};
+extern	struct vn_deleg_ops vn_deleg_ops;
+
 #define	VI_LOCK(vp)	mtx_lock(&(vp)->v_interlock)
 #define	VI_LOCK_FLAGS(vp, flags) mtx_lock_flags(&(vp)->v_interlock, (flags))
 #define	VI_TRYLOCK(vp)	mtx_trylock(&(vp)->v_interlock)

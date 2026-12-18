@@ -128,6 +128,7 @@ void nfsrv_throwawayopens(NFSPROC_T *);
 int nfsrv_checkremove(vnode_t, int, struct nfsrv_descript *, nfsquad_t,
     NFSPROC_T *);
 void nfsd_recalldelegation(vnode_t, NFSPROC_T *);
+void nfsd_recalldelegation_vfs(vnode_t, NFSPROC_T *);
 void nfsd_disabledelegation(vnode_t, NFSPROC_T *);
 int nfsrv_checksetattr(vnode_t, struct nfsrv_descript *,
     nfsv4stateid_t *, struct nfsvattr *, nfsattrbit_t *, struct nfsexstuff *,

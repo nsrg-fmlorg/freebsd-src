@@ -320,6 +320,8 @@ static enum { SYNCER_RUNNING, SYNCER_SHUTTING_DOWN, SYNCER_FINAL_DELAY }
 
 /* Target for maximum number of vnodes. */
 u_long __read_mostly desiredvnodes;
+
+struct vn_deleg_ops vn_deleg_ops;
 static u_long vlowat;		/* minimal extras before expansion */
 static bool vstir;		/* nonzero to stir non-free vnodes */
 /* pref to keep vnode if > this many resident pages */

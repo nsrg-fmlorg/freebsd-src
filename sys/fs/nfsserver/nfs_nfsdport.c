@@ -8698,8 +8698,8 @@ nfsd_modevent(module_t mod, int type, void *data)
 		mtx_init(&nfs_v4root_mutex, "nfs4rt", NULL, MTX_DEF);
 		mtx_init(&nfsrv_dontlistlock_mtx, "nfs4dnl", NULL, MTX_DEF);
 		mtx_init(&nfsrv_recalllock_mtx, "nfs4rec", NULL, MTX_DEF);
+		vn_deleg_ops.vndeleg_recall = nfsd_recalldelegation_vfs;
 #ifdef VV_DISABLEDELEG
-		vn_deleg_ops.vndeleg_recall = nfsd_recalldelegation;
 		vn_deleg_ops.vndeleg_disable = nfsd_disabledelegation;
 #endif
 		nfsd_call_nfsd = nfssvc_nfsd;
@@ -8713,8 +8713,8 @@ nfsd_modevent(module_t mod, int type, void *data)
 			break;
 		}
 
-#ifdef VV_DISABLEDELEG
 		vn_deleg_ops.vndeleg_recall = NULL;
+#ifdef VV_DISABLEDELEG
 		vn_deleg_ops.vndeleg_disable = NULL;
 #endif
 		nfsd_call_nfsd = NULL;

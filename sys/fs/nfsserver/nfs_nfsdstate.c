@@ -5411,6 +5411,13 @@ out:
  *	the ACE and always do an Access Op.)
  *	Since the functions can only be called with an unlocked vnode, this
  *	can't be done at this time.
+ * VOP_SETACL() - A file system where the ACL of a directory decides access
+ *	to the files in it, as ZFS does with aclscope=directory, has to
+ *	recall the delegations of those files when the directory's ACL
+ *	changes, since a client holding a delegation goes on using what it
+ *	has cached without asking the server.
+ *	The file system calls vn_deleg_ops.vndeleg_recall for each file,
+ *	after it has unlocked the directory.
  * VOP_ADVLOCK() - When a client holds a delegation, it can issue byte range
  *	locks locally in the client, which are not visible to the server. To
  *	deal with this, issuing of delegations for a vnode must be disabled
@@ -5462,6 +5469,26 @@ nfsd_recalldelegation(vnode_t vp, NFSPROC_T *p)
 	NFSLOCKV4ROOTMUTEX();
 	nfsv4_relref(&nfsv4rootfs_lock);
 	NFSUNLOCKV4ROOTMUTEX();
+}
+
+/*
+ * vn_deleg_ops.vndeleg_recall: nfsd_recalldelegation() for a change made
+ * other than through the server.  The caller, often a kernel thread of
+ * the file system, has no vnet of its own, and the delegations for the
+ * vnode may have been issued by the nfsd of any vnet, so try each.
+ */
+void
+nfsd_recalldelegation_vfs(vnode_t vp, NFSPROC_T *p)
+{
+	VNET_ITERATOR_DECL(vnet_iter);
+
+	VNET_LIST_RLOCK();
+	VNET_FOREACH(vnet_iter) {
+		CURVNET_SET(vnet_iter);
+		nfsd_recalldelegation(vp, p);
+		CURVNET_RESTORE();
+	}
+	VNET_LIST_RUNLOCK();
 }
 
 void
