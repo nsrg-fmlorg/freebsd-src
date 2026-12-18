@@ -136,7 +136,7 @@ lock)
 	done
 	echo "== a read lock held while the server lists the state (nu3)"
 	sudo -u nu3 python3 $W/lk.py sh /mnt/nfs/$LD/f 4 & sleep 2
-	srv state /tank/as/$LD/f; wait
+	srv state /tank/as/$LD/f; wait $!
 	echo "== server-local, the same users (control)"
 	for u in 2 3 4 5; do for k in sh ex; do printf 'nu%s %s local: ' $u $k; srv lk $u $k /tank/as/$LD/f; done; done
 	cap_show lock-$3

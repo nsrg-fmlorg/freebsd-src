@@ -20,14 +20,16 @@ export_it() {
 	{ echo 'V4: / -sec=sys'; for p; do echo "$p -maproot=root"; done; } > /etc/exports
 	sysctl vfs.nfsd.enable_stringtouid=1 vfs.nfsd.issue_delegations=0
 	sysctl vfs.nfsd.server_min_minorversion4=1 2>/dev/null
-	if ! pgrep -q -x nfsd; then
-		sysrc rpcbind_enable=YES mountd_enable=YES nfs_server_enable=YES \
-		    nfsv4_server_enable=YES nfsv4_server_only=YES \
-		    nfs_reserved_port_only=NO >/dev/null
-		service rpcbind start; service mountd start; service nfsd start
-	else
-		service mountd reload
-	fi
+	# Restart, not reload: after the reboot nfsd and mountd come up
+	# from rc.conf with the exports of phase A, and a reload left the
+	# new datasets unexported (SETATTR then got NFS4ERR_NOFILEHANDLE,
+	# which nfsd returns for a modifying op on an unexported vnode).
+	sysrc rpcbind_enable=YES mountd_enable=YES nfs_server_enable=YES \
+	    nfsv4_server_enable=YES nfsv4_server_only=YES \
+	    nfs_reserved_port_only=NO >/dev/null
+	service nfsd stop >/dev/null 2>&1; service mountd stop >/dev/null 2>&1
+	service rpcbind start; service mountd start; service nfsd start
+	cat /etc/exports
 	sysctl vfs.nfsd.nfs_privport=0
 	sleep 2
 	showmount -e 127.0.0.1 || :
