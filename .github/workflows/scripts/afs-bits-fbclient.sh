@@ -17,11 +17,15 @@ boot)
 	    { tail -30 $D/boot.log; exit 1; }
 	ssh -o ConnectTimeout=20 cli 'freebsd-version -ku; uname -v' || { tail -30 $D/boot.log; exit 1; }
 	scp $h/acl-raw.c cli:/var/tmp/
-	ssh cli 'cc -o /var/tmp/acl-raw /var/tmp/acl-raw.c && sysctl vfs.nfs.enable_uidtostring=1 2>/dev/null; kldload nfscl 2>/dev/null; mkdir -p /mnt/nfs'
+	# The client reaches the server through the runner: a reverse
+	# forward of its own 2049 to the runner's, which is the tunnel to
+	# the server VM.
+	ssh -f -N -o ExitOnForwardFailure=yes -R 2049:127.0.0.1:2049 cli || exit 1
+	ssh cli 'cc -D_ACL_PRIVATE -o /var/tmp/acl-raw /var/tmp/acl-raw.c && sysctl vfs.nfs.enable_uidtostring=1 2>/dev/null; kldload nfscl 2>/dev/null; mkdir -p /mnt/nfs'
 	;;
 stock)
 	ssh cli 'set -x
-	    mount -t nfs -o nfsv4,minorversion=1,port=2049,soft,retrycnt=1 10.0.2.2:/tank/as /mnt/nfs || exit 1
+	    mount -t nfs -o nfsv4,minorversion=1,port=2049,retrycnt=1 127.0.0.1:/tank/as /mnt/nfs || exit 1
 	    ls -ld /mnt/nfs/d
 	    getfacl /mnt/nfs; echo "rc=$?"
 	    getfacl /mnt/nfs/d; echo "rc=$?"

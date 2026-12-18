@@ -117,7 +117,7 @@ jobs:
           for c in "0 0" "1 0" "1 1"; do
             set -- $c
             ssh freebsd "sh /var/tmp/afs-bits-vm.sh srv nfsd $1 $2" 2>&1 | tee -a out/B-linux-lock-local$1-deleg$2.txt
-            sh $S/afs-bits-client.sh lock 2>&1 | tee -a out/B-linux-lock-local$1-deleg$2.txt
+            sh $S/afs-bits-client.sh lock d2 local$1-deleg$2 2>&1 | tee -a out/B-linux-lock-local$1-deleg$2.txt
           done
       - name: The stock FreeBSD client
         run: |

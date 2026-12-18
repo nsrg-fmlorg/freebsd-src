@@ -94,8 +94,10 @@ load)
 	zfs create -o aclscope=directory tank/as || exit 1
 	zfs create tank/af || exit 1
 	zfs get -H aclscope,acltype tank/as tank/af
-	for d in /tank/as/d /tank/af/d; do mkdir $d && chmod 0777 $d; done
-	echo hello > /tank/as/d/f && chown nu1:nfsg /tank/as/d/f && chmod 0644 /tank/as/d/f
+	for d in /tank/as/d /tank/as/d2 /tank/af/d; do mkdir $d && chmod 0777 $d; done
+	for d in /tank/as/d /tank/as/d2; do
+		echo hello > $d/f && chown nu1:nfsg $d/f && chmod 0644 $d/f
+	done
 	chmod 0755 /tank/as /tank/af
 	export_it /tank/as /tank/af
 	;;
@@ -111,6 +113,7 @@ srv)
 	shift
 	case $1 in
 	raw)	/var/tmp/acl-raw get $2 ;;
+	setraw)	p=$2; shift 2; /var/tmp/acl-raw set $p "$@" ;;
 	sysctl)	sysctl $2 ;;
 	state)	nfsdumpstate -l $2 | sed 1d ;;
 	lk)	su -m nu$2 -c "python3 /var/tmp/lk.py $3 $4" ;;
