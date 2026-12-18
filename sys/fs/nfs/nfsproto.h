@@ -554,6 +554,22 @@
 #define	NFSV4ACE_SYNCHRONIZE		0x00100000
 
 /*
+ * The AFS rights (sys/acl.h ACL_AFS_*).  NFSv4 has not assigned these
+ * bits; the values are provisional, kept clear of those
+ * draft-ietf-nfsv4-acls-update-06 defines (8.3.1), and the same as
+ * OpenZFS's ACE_AFS_*.  A server that does not know them refuses them.
+ */
+#define	NFSV4ACE_AFSLOCK		0x00000800
+#define	NFSV4ACE_AFSA			0x00001000
+#define	NFSV4ACE_AFSB			0x00002000
+#define	NFSV4ACE_AFSC			0x00004000
+#define	NFSV4ACE_AFSD			0x00008000
+#define	NFSV4ACE_AFSE			0x04000000
+#define	NFSV4ACE_AFSF			0x08000000
+#define	NFSV4ACE_AFSG			0x10000000
+#define	NFSV4ACE_AFSH			0x20000000
+
+/*
  * Here are the mappings between mode bits and acl mask bits for
  * directories and other files.
  * (Named attributes have not been included, since named attributes are

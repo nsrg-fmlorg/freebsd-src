@@ -32,6 +32,34 @@
 
 extern int nfsrv_useacl;
 
+/* The AFS rights, which have the same bit for files and directories. */
+static const struct {
+	uint32_t	mask;
+	acl_perm_t	perm;
+} nfsrv_aceafs[] = {
+	{ NFSV4ACE_AFSLOCK,	ACL_AFS_LOCK },
+	{ NFSV4ACE_AFSA,	ACL_AFS_A },
+	{ NFSV4ACE_AFSB,	ACL_AFS_B },
+	{ NFSV4ACE_AFSC,	ACL_AFS_C },
+	{ NFSV4ACE_AFSD,	ACL_AFS_D },
+	{ NFSV4ACE_AFSE,	ACL_AFS_E },
+	{ NFSV4ACE_AFSF,	ACL_AFS_F },
+	{ NFSV4ACE_AFSG,	ACL_AFS_G },
+	{ NFSV4ACE_AFSH,	ACL_AFS_H },
+};
+
+static uint32_t
+nfs_aceafsmask(acl_perm_t ae_perm)
+{
+	uint32_t acemask = 0;
+	int i;
+
+	for (i = 0; i < nitems(nfsrv_aceafs); i++)
+		if (ae_perm & nfsrv_aceafs[i].perm)
+			acemask |= nfsrv_aceafs[i].mask;
+	return (acemask);
+}
+
 static int nfsrv_acemasktoperm(u_int32_t acetype, u_int32_t mask, int owner,
     __enum_uint8(vtype) type, acl_perm_t *permp);
 
@@ -267,7 +295,7 @@ nfsrv_acemasktoperm(u_int32_t acetype, u_int32_t mask, int owner,
     __enum_uint8(vtype) type, acl_perm_t *permp)
 {
 	acl_perm_t perm = 0x0;
-	int error = 0;
+	int error = 0, i;
 
 	if (mask & NFSV4ACE_READDATA) {
 		mask &= ~NFSV4ACE_READDATA;
@@ -340,6 +368,12 @@ nfsrv_acemasktoperm(u_int32_t acetype, u_int32_t mask, int owner,
 	if (mask & NFSV4ACE_SYNCHRONIZE) {
 		mask &= ~NFSV4ACE_SYNCHRONIZE;
 		perm |= ACL_SYNCHRONIZE;
+	}
+	for (i = 0; i < nitems(nfsrv_aceafs); i++) {
+		if (mask & nfsrv_aceafs[i].mask) {
+			mask &= ~nfsrv_aceafs[i].mask;
+			perm |= nfsrv_aceafs[i].perm;
+		}
 	}
 	if (mask != 0) {
 		error = NFSERR_ATTRNOTSUPP;
@@ -434,6 +468,7 @@ nfsrv_buildace(struct nfsrv_descript *nd, u_char *name, int namelen,
 	} else {
 		acemask = nfs_aceperm(ace->ae_perm);
 	}
+	acemask |= nfs_aceafsmask(ace->ae_perm);
 	*tl++ = txdr_unsigned(acemask);
 	*tl++ = txdr_unsigned(namelen);
 	if (full_len - namelen)

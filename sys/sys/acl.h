@@ -241,8 +241,8 @@ typedef void *acl_t;
  * rights A to H, which AFS leaves to a site to give meaning to.  Only
  * a file system that keeps them takes them; they are not part of
  * ACL_NFS4_PERM_BITS, and acl_nfs4_check() refuses them.  OpenZFS keeps
- * them under aclscope=directory.  NFSv4 has no bits for them, and the
- * NFS server does not send them.
+ * them under aclscope=directory.  NFSv4 has assigned no bits for them;
+ * nfsd carries them in the provisional NFSV4ACE_AFS* bits.
  */
 #define	ACL_AFS_LOCK		0x00010000
 #define	ACL_AFS_A		0x00020000
