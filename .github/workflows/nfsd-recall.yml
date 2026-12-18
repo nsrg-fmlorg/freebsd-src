@@ -1,0 +1,134 @@
+name: nfsd-recall
+
+# The kernel of the fix (and of its base, for the warnings only) is
+# cross-built on Linux as cross-bootstrap-tools.yml does, then booted in
+# a FreeBSD 15.2 VM that exports aclscope=directory to the Linux client
+# of the runner.  The ZFS module is swapped between the base of the ZFS
+# fix and the fix, with the same kernel, as the control.
+
+on:
+  push:
+    branches: [nfsd-recall-dirscope-v2-ci]
+    paths: ['.github/workflows/nfsd-recall.yml', '.github/workflows/scripts/nfsd-recall-*']
+  workflow_dispatch:
+
+env:
+  BASE: db20829f2acffc74ff01e6f31bf68fec0be557fa
+  TIP: e856f3e63e6fd7a7ca933dfee9fdb260ec696c5d
+  ZFS_BASE: e0c72cdf3
+  ZFS_TIP: 7036645ca
+  # The run that built the kernel of BASE, whose warnings are reused.
+  KRUN: "50145433017"
+
+concurrency:
+  group: nfsd-recall-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    strategy:
+      matrix:
+        which: [tip]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.which == 'base' && env.BASE || env.TIP }}
+          path: src
+      - uses: actions/checkout@v4
+        with:
+          path: ci
+          sparse-checkout: .github
+      - run: |
+          sudo apt-get update -q || true
+          sudo apt-get -yq --no-install-suggests --no-install-recommends install bmake libarchive-dev clang-18 lld-18
+      - name: Build
+        run: sh ci/.github/workflows/scripts/nfsd-recall-kernel.sh ${{ matrix.which }} $BASE $TIP
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ matrix.which }}
+          path: out
+          retention-days: 3
+
+  test:
+    needs: kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-tip
+          path: ${{ runner.temp }}/k
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-base
+          run-id: ${{ env.KRUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/kb
+      - name: Kernel warnings, base and tip
+        run: |
+          mkdir -p out; T=$RUNNER_TEMP
+          comm -13 $T/kb/warn.txt $T/k/warn.txt | tee out/kernel-warn-new.txt
+          wc -l $T/kb/warn.txt $T/k/warn.txt
+          cp $T/kb/warn.txt out/kernel-warn-base.txt; cp $T/k/warn.txt out/kernel-warn-tip.txt
+          cp $T/k/build-tail.txt out/ || true
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.2"
+          cpu: 4
+          mem: 8192
+          usesh: true
+          sync: rsync
+          copyback: false
+          run: freebsd-version -k
+      - name: Install the kernel of the fix and reboot
+        run: |
+          scp $RUNNER_TEMP/k/kernel.tgz $RUNNER_TEMP/k/sys.tgz .github/workflows/scripts/nfsd-recall-vm.sh freebsd:/var/tmp/
+          ssh freebsd 'mv /boot/kernel /boot/kernel.stock && tar -C /boot -xzf /var/tmp/kernel.tgz && ls /boot/kernel | wc -l'
+          old=$(ssh freebsd sysctl -n kern.boottime)
+          ssh freebsd '(sleep 2; shutdown -r now) >/dev/null 2>&1 &' || :
+          for i in $(seq 60); do
+            sleep 5
+            new=$(ssh -o ConnectTimeout=5 freebsd sysctl -n kern.boottime 2>/dev/null) || continue
+            [ "$new" != "$old" ] && break
+          done
+          ssh freebsd 'uname -a; sysctl -n kern.osreldate' | tee out/kernel.txt
+          grep -qx 1600034 out/kernel.txt
+      - name: Build ZFS, base and tip
+        shell: bash
+        run: ssh freebsd "sh /var/tmp/nfsd-recall-vm.sh build $ZFS_BASE $ZFS_TIP" 2>&1 | tee out/zfs-build.txt
+      - name: Tunnel to the server
+        run: |
+          ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+      - name: Measure, ZFS base then tip
+        shell: bash
+        run: |
+          for z in base tip; do
+            ssh freebsd "sh /var/tmp/nfsd-recall-vm.sh load $z" 2>&1 | tee -a out/server-$z.txt
+            timeout 1200 sh .github/workflows/scripts/nfsd-recall-client.sh $z 2>&1 | tee out/client-$z.txt
+            ssh freebsd "sh /var/tmp/nfsd-recall-vm.sh unload" 2>&1 | tee -a out/server-$z.txt
+          done
+      - name: Crash, if the server went down
+        if: failure()
+        run: |
+          for i in $(seq 40); do ssh -o ConnectTimeout=5 freebsd true 2>/dev/null && break; sleep 10; done
+          ssh freebsd 'uptime; ls -l /var/crash; cat /var/crash/info.*; for t in /var/crash/textdump.tar.*; do tar -xOf $t ddb.txt; done' > out/crash.txt 2>&1 || true
+          cat out/crash.txt
+      - name: Fetch results
+        if: always()
+        run: |
+          scp -r freebsd:/var/tmp/out/. out/ || true
+          ssh freebsd 'dmesg | tail -40' > out/dmesg.txt 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: out
