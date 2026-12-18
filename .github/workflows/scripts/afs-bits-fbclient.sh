@@ -28,17 +28,17 @@ stock)
 	    mount -t nfs -o nfsv4,minorversion=1,port=2049,retrycnt=1 127.0.0.1:/tank/as /mnt/nfs || exit 1
 	    ls -ld /mnt/nfs/d
 	    getfacl /mnt/nfs; echo "rc=$?"
-	    getfacl /mnt/nfs/d; echo "rc=$?"
-	    /var/tmp/acl-raw get /mnt/nfs/d; echo "rc=$?"
-	    cat /mnt/nfs/d/f; echo "rc=$?"
+	    getfacl /mnt/nfs/d; echo "rc=$?"; getfacl /mnt/nfs/d2; echo "rc=$?"
+	    /var/tmp/acl-raw get /mnt/nfs/d; echo "rc=$?"; /var/tmp/acl-raw get /mnt/nfs/d2; echo "rc=$?"
+	    ls -l /mnt/nfs/d2; echo "rc=$?"
 	    umount /mnt/nfs' 2>&1
 	;;
 patched)
 	ssh freebsd 'set -x
 	    mkdir -p /mnt/nfs
 	    mount -t nfs -o nfsv4,minorversion=1 127.0.0.1:/tank/as /mnt/nfs || exit 1
-	    /var/tmp/acl-raw get /mnt/nfs/d; echo "rc=$?"
-	    getfacl /mnt/nfs/d; echo "rc=$?"
+	    /var/tmp/acl-raw get /mnt/nfs/d; echo "rc=$?"; /var/tmp/acl-raw get /mnt/nfs/d2; echo "rc=$?"
+	    getfacl /mnt/nfs/d; echo "rc=$?"; getfacl /mnt/nfs/d2; echo "rc=$?"
 	    umount /mnt/nfs' 2>&1
 	;;
 esac
