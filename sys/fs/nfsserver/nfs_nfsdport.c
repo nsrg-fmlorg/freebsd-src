@@ -8061,6 +8061,14 @@ nfsrv_setacl(struct vnode *vp, NFSACL_T *aclp, acl_type_t atype,
 		error = VOP_SETACL(vp, atype, NULL, cred, p);
 	} else
 		error = VOP_SETACL(vp, atype, aclp, cred, p);
+	/*
+	 * A file system that cannot store an entry it was given says
+	 * EOPNOTSUPP, which would go out as NFSERR_NOTSUPP, as though
+	 * SETATTR itself were unsupported.  RFC 8881 6.2.1.2 asks for
+	 * NFSERR_ATTRNOTSUPP, as above.
+	 */
+	if (error == EOPNOTSUPP)
+		error = NFSERR_ATTRNOTSUPP;
 	if (error == 0) {
 		error = nfsrv_dssetacl(vp, aclp, cred, p);
 		if (error == ENOENT)
