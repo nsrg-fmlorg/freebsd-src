@@ -6,6 +6,7 @@
  *   acl-raw set PATH TAG:ID:PERMHEX:FLAGSHEX:allow|deny ...
  * TAG is owner@ group@ everyone@ user group.
  */
+#define _ACL_PRIVATE
 #include <sys/types.h>
 #include <sys/acl.h>
 #include <err.h>

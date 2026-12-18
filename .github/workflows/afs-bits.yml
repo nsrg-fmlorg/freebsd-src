@@ -18,6 +18,9 @@ env:
   BASE: e856f3e63e6fd7a7ca933dfee9fdb260ec696c5d
   TIP: afs-bits-wg
   ZFS: afs-bits-wg
+  # The run whose kernel the test takes; the kernel job is off while it
+  # is set to a run of the same TIP.
+  KRUN: "50273936952"
 
 concurrency:
   group: afs-bits-${{ github.ref }}
@@ -28,6 +31,7 @@ permissions:
 
 jobs:
   kernel:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -52,7 +56,6 @@ jobs:
           retention-days: 3
 
   test:
-    needs: kernel
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:
@@ -62,6 +65,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: kernel
+          run-id: ${{ env.KRUN }}
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/k
       - run: mkdir -p out; cp $RUNNER_TEMP/k/warn.txt out/kernel-warn.txt; cp $RUNNER_TEMP/k/build-tail.txt out/ || true
       - uses: vmactions/freebsd-vm@v1
