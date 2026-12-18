@@ -20,7 +20,7 @@ env:
   ZFS: afs-bits-wg
   # The run whose kernel the test takes; the kernel job is off while it
   # is set to a run of the same TIP.
-  KRUN: ""
+  KRUN: "50313854186"
 
 concurrency:
   group: afs-bits-${{ github.ref }}
@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   kernel:
-    if: true
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
