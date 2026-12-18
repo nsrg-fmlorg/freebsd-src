@@ -1827,7 +1827,6 @@ nfsrv_lockctrl(vnode_t vp, struct nfsstate **new_stpp,
 	fhandle_t nfh;
 	uint64_t first, end;
 	uint32_t lock_flags;
-	struct ucred *savcred;
 
 	if (new_stp->ls_flags & (NFSLCK_CHECK | NFSLCK_SETATTR)) {
 		/*
@@ -1919,19 +1918,9 @@ tryagain:
 				vnode_unlocked = 1;
 				NFSVOPUNLOCK(vp);
 			}
-			/*
-			 * VOP_ADVLOCK() carries no credential, and a file
-			 * system that decides who may lock takes the
-			 * thread's.  Lend it the client's, as
-			 * newnfs_request() lends the caller's to the RPC,
-			 * so that it is not nfsd that asks.
-			 */
-			savcred = p->td_ucred;
-			p->td_ucred = nd->nd_cred;
 			reterr = nfsrv_locallock(vp, lfp,
 			    (new_lop->lo_flags & (NFSLCK_READ | NFSLCK_WRITE)),
 			    new_lop->lo_first, new_lop->lo_end, cfp, p);
-			p->td_ucred = savcred;
 			NFSLOCKSTATE();
 		}
 	}
