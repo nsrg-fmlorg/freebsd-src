@@ -10,17 +10,19 @@ name: afs-bits
 
 on:
   push:
-    branches: [afs-bits-wg-ci]
+    branches: [afs-bits-wg-ctl-ci]
     paths: ['.github/workflows/afs-bits.yml', '.github/workflows/scripts/afs-bits-*']
   workflow_dispatch:
 
 env:
   BASE: e856f3e63e6fd7a7ca933dfee9fdb260ec696c5d
-  TIP: afs-bits-wg
+  TIP: afs-bits-wg-nolend
+  # The control: nfsd without the credential lent to VOP_ADVLOCK().
+  CONTROL: "1"
   ZFS: afs-bits-wg
   # The run whose kernel the test takes; the kernel job is off while it
   # is set to a run of the same TIP.
-  KRUN: "50273936952"
+  KRUN: ""
 
 concurrency:
   group: afs-bits-${{ github.ref }}
@@ -31,7 +33,6 @@ permissions:
 
 jobs:
   kernel:
-    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -56,6 +57,7 @@ jobs:
           retention-days: 3
 
   test:
+    needs: kernel
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:
@@ -65,8 +67,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: kernel
-          run-id: ${{ env.KRUN }}
-          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/k
       - run: mkdir -p out; cp $RUNNER_TEMP/k/warn.txt out/kernel-warn.txt; cp $RUNNER_TEMP/k/build-tail.txt out/ || true
       - uses: vmactions/freebsd-vm@v1
@@ -84,6 +84,7 @@ jobs:
           scp $RUNNER_TEMP/k/kernel.tgz $RUNNER_TEMP/k/sys.tgz $S/afs-bits-vm.sh $S/acl-raw.c $S/lk.py freebsd:/var/tmp/
           sh $S/afs-bits-client.sh setup | tee out/client-setup.txt
       - name: Phase A, the stock server
+        if: env.CONTROL != '1'
         run: |
           S=.github/workflows/scripts
           ssh freebsd 'sh /var/tmp/afs-bits-vm.sh stock' > out/server-stock.txt 2>&1 || { cat out/server-stock.txt; exit 1; }
@@ -94,6 +95,7 @@ jobs:
       - name: Install the kernel and reboot
         run: |
           pkill -f 'ssh -f -N .*2049' || :
+          ssh freebsd 'sh /var/tmp/afs-bits-vm.sh unload' >/dev/null 2>&1 || :
           ssh freebsd 'mv /boot/kernel /boot/kernel.stock && tar -C /boot -xzf /var/tmp/kernel.tgz && ls /boot/kernel | wc -l'
           old=$(ssh freebsd sysctl -n kern.boottime)
           ssh freebsd '(sleep 2; shutdown -r now) >/dev/null 2>&1 &' || :
@@ -114,12 +116,14 @@ jobs:
           sleep 2
           sh $S/afs-bits-client.sh acl 2>&1 | tee out/B-linux-acl.txt
           sh $S/afs-bits-fbclient.sh patched 2>&1 | tee out/B-freebsd-patched-client.txt
-          for c in "0 0" "1 0" "1 1"; do
+          cs='"0 0" "1 0" "1 1"'; [ "$CONTROL" = 1 ] && cs='"1 0"'
+          eval "set -- $cs"; for c; do
             set -- $c
             ssh freebsd "sh /var/tmp/afs-bits-vm.sh srv nfsd $1 $2" 2>&1 | tee -a out/B-linux-lock-local$1-deleg$2.txt
             sh $S/afs-bits-client.sh lock d2 local$1-deleg$2 2>&1 | tee -a out/B-linux-lock-local$1-deleg$2.txt
           done
       - name: The stock FreeBSD client
+        if: env.CONTROL != '1'
         run: |
           S=.github/workflows/scripts
           sudo apt-get -yq --no-install-recommends install qemu-system-x86 qemu-utils zstd >/dev/null 2>&1 || :
